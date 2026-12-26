@@ -1,0 +1,1 @@
+{"schema_version":"1.0","type":"mission","title":"Basement cleanup","recipients":["all_children"],"items":[{"text":"Pick up toys","checkbox":true,"ready_by":"15:00"},{"text":"Vacuum","checkbox":true,"recipients":["older_child"]}]}
