@@ -4,6 +4,8 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 from .engine import evaluate
+from .ui import page
+from .version import VERSION
 ROOT=Path(os.environ.get('HOMEPRINT_DATA','data')); ROOT.mkdir(exist_ok=True,parents=True)
 CONFIG=ROOT/'config.json'
 if not CONFIG.exists(): CONFIG.write_text((Path(__file__).resolve().parents[1]/'examples/config.json').read_text())
@@ -12,9 +14,22 @@ def preview(m):
     return '<article><h2>'+esc(m['title'])+'</h2><p>'+esc(m.get('recipient',''))+' · '+esc(m.get('date',''))+'</p>'+''.join('<p>'+('□ ' if x.get('checkbox') else '')+esc(x.get('time',''))+' '+esc(x['text'])+(' (ready by '+esc(x['ready_by'])+')' if x.get('ready_by') else '')+'</p>' for x in m['items'])+'</article>'
 class Handler(BaseHTTPRequestHandler):
     def page(self,body,status=200):
-        b=('<meta name="viewport" content="width=device-width"><style>body{font:16px system-ui;max-width:900px;margin:24px auto;padding:12px}textarea{width:100%;box-sizing:border-box}article{width:72mm;background:white;color:black;border:1px solid #aaa;padding:4mm;margin:12px 0}button,input,select{padding:8px}</style><h1>HomePrint</h1><a href="/">Home</a>'+body).encode();self.send_response(status);self.send_header('Content-Type','text/html; charset=utf-8');self.end_headers();self.wfile.write(b)
+        b=page(body,self.path).encode('utf-8')
+        self.send_response(status); self.send_header('Content-Type','text/html; charset=utf-8'); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
-        self.page('<h2>Generate mission</h2><form method="post" action="/generate"><input type="date" name="day" value="'+date.today().isoformat()+'"><button>Preview both children</button><p>Calendar events (JSON fixture)</p><textarea name="events" rows="5">[]</textarea></form><h2>Quick import</h2><form method="post" action="/import"><textarea name="package" rows="12" placeholder="Paste mission JSON"></textarea><button>Preview import</button></form><h2>Rules configuration</h2><form method="post" action="/config"><textarea name="config" rows="18">'+esc(CONFIG.read_text())+'</textarea><button>Save configuration</button></form>')
+        if self.path == '/':
+            self.page('<h2>Today’s missions</h2><div class="panel"><form method="post" action="/generate"><label>Mission date <input type="date" name="day" value="'+date.today().isoformat()+'"></label><button>Preview missions</button><p>Calendar events (JSON fixture)</p><textarea name="events" rows="5">[]</textarea></form></div><div class="panel">Calendar: Test data mode<br>Printer: Preview only</div>')
+        elif self.path == '/quick':
+            self.page('<h2>Quick Import</h2><p>Paste mission JSON for a preview.</p><form method="post" action="/import"><textarea name="package" rows="16" placeholder="Paste mission JSON"></textarea><button>Preview import</button></form>')
+        elif self.path == '/rules':
+            self.page('<h2>Rules configuration</h2><p>JSON editor. Visual editor planned.</p><form method="post" action="/config"><textarea name="config" rows="24">'+esc(json.dumps(json.loads(CONFIG.read_text()),indent=2))+'</textarea><button>Save configuration</button></form>')
+        elif self.path == '/recipients':
+            c=json.loads(CONFIG.read_text()); self.page('<h2>Recipients and groups</h2><pre>'+esc(json.dumps({k:c.get(k,{}) for k in ('recipients','groups')},indent=2))+'</pre><a href="/rules">Edit configuration</a>')
+        elif self.path == '/settings':
+            self.page('<h2>Settings</h2><p>Version '+VERSION+'</p><p>Localhost only. No authentication yet.</p><p>Data directory: '+esc(ROOT.resolve())+'</p>')
+        elif self.path in ('/equipment','/calendars','/schedules','/history'):
+            self.page('<h2>'+esc(self.path[1:].title())+'</h2><p>Not implemented yet.</p>')
+        else: self.page('Not found',404)
     def do_POST(self):
         try:
             n=int(self.headers.get('Content-Length','0'))
@@ -32,27 +47,10 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     host = os.environ.get("HOMEPRINT_BIND", "127.0.0.1")
     port = int(os.environ.get("HOMEPRINT_PORT", "8088"))
-
-    try:
-        server = ThreadingHTTPServer((host, port), Handler)
-    except OSError as e:
-        raise SystemExit(f"HomePrint failed to start: {e}")
-
-    print("=" * 40)
-    print(" HomePrint v0.1.0")
-    print("=" * 40)
-    print(" Status:        Running")
-    print(f" Web interface: http://{host}:{port}")
-    print(" Calendar:      Test data mode")
-    print(" Printer:       Preview only")
-    print(f" Bind address:  {host}")
-    print("=" * 40)
-    print(" Press Ctrl+C to stop HomePrint.", flush=True)
-
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nStopping HomePrint...")
-    finally:
-        server.server_close()
-        print("HomePrint stopped.")
+    if host != "127.0.0.1": raise SystemExit("Prototype must remain on localhost")
+    try: server = ThreadingHTTPServer((host,port),Handler)
+    except OSError as e: raise SystemExit(f"HomePrint failed to start: {e}")
+    print(f"HomePrint v{VERSION} | Running\nWeb interface: http://{host}:{port}\nCalendar: Test data mode | Printer: Preview only\nPress Ctrl+C to stop.",flush=True)
+    try: server.serve_forever()
+    except KeyboardInterrupt: pass
+    finally: server.server_close(); print("HomePrint stopped.",flush=True)

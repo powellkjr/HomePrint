@@ -1,0 +1,9 @@
+from html import escape
+from pathlib import Path
+from .version import VERSION
+CSS = Path(__file__).with_name("style.css")
+NAV = [("/", "Today"), ("/quick", "Quick Import"), ("/rules", "Rules"), ("/recipients", "Recipients"), ("/equipment", "Equipment"), ("/calendars", "Calendars"), ("/schedules", "Schedules"), ("/history", "History"), ("/settings", "Settings")]
+def page(body, path):
+    active = {"/generate":"/", "/import":"/quick", "/config":"/rules"}.get(path,path)
+    nav = "".join(f'<a class="{"active" if url == active else ""}" href="{url}">{name}</a>' for url,name in NAV)
+    return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HomePrint</title><style>{CSS.read_text(encoding="utf-8")}</style></head><body><header>HomePrint <small>v{VERSION}</small></header><div class="layout"><nav>{nav}</nav><main>{body}</main></div><footer>HomePrint v{VERSION} | Local development | Preview only</footer></body></html>'
