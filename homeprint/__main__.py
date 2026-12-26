@@ -28,4 +28,31 @@ class Handler(BaseHTTPRequestHandler):
                 new=json.loads(f['config'][0]); assert isinstance(new['rules'],list) and isinstance(new['recipients'],dict); [evaluate(new,date.today(),r,[]) for r in new['recipients']]; tmp=CONFIG.with_suffix('.tmp');tmp.write_text(json.dumps(new,indent=2));tmp.replace(CONFIG);self.page('<p>Saved.</p>')
             else:self.page('Not found',404)
         except Exception as e:self.page('<p>Error: '+esc(e)+'</p>',400)
-if __name__=='__main__':ThreadingHTTPServer((os.environ.get('HOMEPRINT_BIND','127.0.0.1'),int(os.environ.get('HOMEPRINT_PORT','8088'))),Handler).serve_forever()
+
+if __name__ == "__main__":
+    host = os.environ.get("HOMEPRINT_BIND", "127.0.0.1")
+    port = int(os.environ.get("HOMEPRINT_PORT", "8088"))
+
+    try:
+        server = ThreadingHTTPServer((host, port), Handler)
+    except OSError as e:
+        raise SystemExit(f"HomePrint failed to start: {e}")
+
+    print("=" * 40)
+    print(" HomePrint v0.1.0")
+    print("=" * 40)
+    print(" Status:        Running")
+    print(f" Web interface: http://{host}:{port}")
+    print(" Calendar:      Test data mode")
+    print(" Printer:       Preview only")
+    print(f" Bind address:  {host}")
+    print("=" * 40)
+    print(" Press Ctrl+C to stop HomePrint.", flush=True)
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping HomePrint...")
+    finally:
+        server.server_close()
+        print("HomePrint stopped.")
