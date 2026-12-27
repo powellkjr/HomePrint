@@ -1,6 +1,7 @@
 import html
 from datetime import date
 from .recipients import name
+from .timing import sort_key, format_clock
 
 def esc(x):return html.escape(str(x))
 
@@ -13,11 +14,20 @@ def date_label(value):
 def receipt(m,c):
     """Common receipt content for browser and PDF."""
     rows=[];equipment=False
-    ordered=sorted(enumerate(m['items']),key=lambda v:v[1].get('type')=='equipment')
+    try:day=date.fromisoformat(m['date'])
+    except (KeyError,ValueError,TypeError):day=date(2000,1,1)
+    ordered=sorted(enumerate(m['items']),key=lambda v:sort_key(v[1],day))
     for i,x in ordered:
-        lines=[(str(x.get('time',''))+' '+x['text']).strip()]
-        for label,key in [('Start by','start_by'),('Ready by','ready_by')]:
-            if x.get(key):lines.append(label+': '+str(x[key]))
+        start=format_clock(x.get('time'),day)
+        end=format_clock(x.get('end_time'),day) if x.get('show_end_time',True) else ''
+        timing=start+(' – '+end if start and end else '')
+        if x.get('all_day'):timing='All day'
+        lines=[(timing+' '+x['text']).strip()]
+        if x.get('show_duration') and x.get('duration_minutes') is not None:
+            lines.append('Duration: '+str(x['duration_minutes'])+' min')
+        for label,key in [('Start by','start_by'),('Ready by','ready_by'),('Leave by','leave_by')]:
+            if x.get(key):lines.append(label+': '+format_clock(x[key],day))
+        if 'travel_minutes' in x:lines.append('Travel time: '+str(x['travel_minutes'])+' min')
         section=''
         if x.get('type')=='equipment' and not equipment:section='Equipment';equipment=True
         rows.append({'lines':lines,'checkbox':bool(x.get('checkbox')),'section':section,'index':i,'bold':x.get('type')=='ticket_title'})

@@ -39,3 +39,24 @@ Authorize locally using `python -m homeprint.calendar_auth`, then refresh and ma
 calendars in the web interface. Test fixtures remain available. Live generation
 requires complete mapped-calendar retrieval. No authentication secrets are exported.
 Google OAuth and Pi deployment require local setup; no automatic calendar writes.
+
+## v0.3.1: event timing and chronological missions
+
+Calendar events now use the matched start and end, with duration calculated from
+the actual elapsed time. Old leading time labels are removed from generated
+event descriptions, not from saved configuration. Untimed tasks keep their
+configured order; timed actions are sorted by their earliest start, readiness
+or departure time; equipment stays last. Preview and PDF use AM/PM.
+
+In **Rules > Edit > Outputs**, select Event. Choose the timing source (automatic,
+calendar, fixed or untimed). For a fixed event enter start and optionally end or
+duration. Choose whether to print end and duration. Travel time is optional.
+Leave by can be fixed, calculated from event start minus travel minutes, or
+omitted. Ready by and Start by still support fixed times and relative offsets.
+For children attending staggered classes but traveling together, set the same
+fixed Leave by and Ready by on both rules. No shared-departure calculation is
+performed. All-day events do not acquire invented times.
+
+Windows: install the calendar requirements (including tzdata) with the exact
+Python used to start HomePrint. The updater checks dependencies before modifying
+source. Existing data, calendar mappings and credentials are not rewritten.

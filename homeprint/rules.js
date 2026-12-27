@@ -12,6 +12,49 @@ list();
 function edit(i,duplicate=false){if(dirty&&!confirm('Discard unsaved changes?'))return;dirty=false;document.getElementById('result').replaceChildren();rule=i<0?{id:uuid(),name:'',condition:{type:'always'},outputs:[],recipients:[],missions:['morning']}:JSON.parse(JSON.stringify(data.rules[i]));old=i<0||duplicate?'':rule.id;if(duplicate){rule.id=uuid();rule.name=(rule.name||data.rules[i].id)+' copy';rule.enabled=false;}dirty=true;form.hidden=false;draw();}
 function condition(p,c,set){let box=el('fieldset',p);let kind=['all','any','not'].find(k=>k in c)||c.type||'always';select(box,'Condition',[['always','Every day'],['weekday','Weekdays'],['date','Specific date'],['range','Date range'],['calendar','Calendar contains'],['calendar_absent','Calendar does not contain'],['all','AND'],['any','OR'],['not','NOT']],kind,k=>{set(k==='all'||k==='any'?{[k]:[{type:'always'}]}:k==='not'?{not:{type:'always'}}:{type:k});draw();});if(kind==='all'||kind==='any'){c[kind].forEach((x,i)=>{condition(box,x,v=>c[kind][i]=v);btn(box,'Remove condition',()=>{c[kind].splice(i,1);draw();});});btn(box,'Add condition',()=>{c[kind].push({type:'always'});draw();});}else if(kind==='not')condition(box,c.not,v=>c.not=v);else if(kind==='weekday'){c.days??=[];let row=el('div',box);row.className='weekdays';['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].forEach((d,n)=>{let i=(n+6)%7;input(row,d,c.days.includes(i),v=>{c.days=c.days.filter(x=>x!==i);if(v)c.days.push(i);},'checkbox');});}else if(kind==='date')input(box,'Date',c.date,v=>c.date=v,'date');else if(kind==='range'){input(box,'Start',c.start,v=>c.start=v,'date');input(box,'End',c.end,v=>c.end=v,'date');}else if(kind.startsWith('calendar'))input(box,'Event title contains',c.contains,v=>c.contains=v);}
 function deadline(p,o,label,key,offset){let box=el('div',p);box.className='deadline';let on=key in o||offset in o;input(box,label,on,v=>{if(v)o[key]='';else{delete o[key];delete o[offset];}draw();},'checkbox');if(!on)return;let relative=offset in o;select(box,'Timing',[['fixed','Fixed time'],['relative','Relative to event']],relative?'relative':'fixed',v=>{delete o[key];delete o[offset];if(v==='relative')o[offset]=0;else o[key]='';draw();});if(relative)input(box,'Minutes from event (negative = before)',o[offset],v=>o[offset]=v===''?null:Number(v),'number');else input(box,'Time',o[key],v=>o[key]=v,'time');}
+const eventKeys=['time_source','time','end_time','duration_minutes','departure_mode','leave_by','travel_minutes','show_end_time','show_duration'];
+function numeric(p,label,value,fn,min=0){let e=input(p,label,value,v=>fn(v===''?null:Number(v)),'number');e.min=min;e.max=10080;e.step=1;return e;}
+function eventTiming(p,o){
+ let box=frame(p,'Event timing');
+ let source=o.time_source||'auto';
+ select(box,'Start time source',[['auto','Automatic (calendar or existing time)'],['calendar','Matched calendar event'],['manual','Fixed event time'],['none','Untimed event']],source,v=>{
+   if(v==='auto')delete o.time_source;else o.time_source=v;
+   if(v==='manual')o.time??='';else{delete o.time;delete o.end_time;delete o.duration_minutes;}
+   draw();
+ });
+ if(source==='manual'){
+   input(box,'Event start',o.time,v=>o.time=v,'time');
+   let end='end_time' in o?'end':'duration_minutes' in o?'duration':'none';
+   select(box,'Event length',[['none','Not specified'],['end','End time'],['duration','Duration in minutes']],end,v=>{
+     delete o.end_time;delete o.duration_minutes;
+     if(v==='end')o.end_time='';if(v==='duration')o.duration_minutes=45;draw();
+   });
+   if(end==='end')input(box,'Event end (earlier time = next day)',o.end_time,v=>o.end_time=v,'time');
+   if(end==='duration')numeric(box,'Duration (minutes)',o.duration_minutes,v=>o.duration_minutes=v,1);
+ }else if(source==='auto'||source==='calendar'){
+   el('p',box,'Start, end and duration come from the matched calendar event when available. Keep the description free of times.');
+ }
+ input(box,'Print event end time',o.show_end_time!==false,v=>o.show_end_time=v,'checkbox');
+ input(box,'Print event duration',o.show_duration===true,v=>o.show_duration=v,'checkbox');
+ let departure=o.departure_mode||('leave_by' in o?'fixed':'travel_minutes' in o?'calculated':'none');
+ let travel='travel_minutes' in o;
+ input(box,'Travel time',travel,v=>{
+   if(v){o.travel_minutes=15;if(departure==='none')o.departure_mode='calculated';}
+   else{delete o.travel_minutes;if(departure==='calculated')o.departure_mode='none';}
+   draw();
+ },'checkbox');
+ if(travel)numeric(box,'Travel time (minutes)',o.travel_minutes,v=>o.travel_minutes=v);
+ let modes=[['none','None'],['fixed','Fixed departure'],['calculated','Event start minus travel time']];
+ select(box,'Leave by',modes,departure,v=>{
+   o.departure_mode=v;delete o.leave_by;
+   if(v==='fixed')o.leave_by='';
+   if(v==='calculated')o.travel_minutes??=15;
+   draw();
+ });
+ if(departure==='fixed')input(box,'Departure time',o.leave_by,v=>o.leave_by=v,'time');
+ if(departure==='calculated'&&source==='none')el('p',box,'Calculated departure requires an event start time.');
+ if(departure==='fixed')el('p',box,'Use the same fixed departure time for siblings traveling together.');
+}
 function frame(p,title){let f=el('fieldset',p);f.className='rule-frame';el('legend',f,title);return f;}
 function choose(p,targets,selected,set){let grid=el('div',p);grid.className='choice-grid';for(let [k,t] of targets)input(grid,t,selected.includes(k),v=>{let next=selected.filter(x=>x!==k);if(v)next.push(k);selected=next;set(next);},'checkbox');}
 function draw(){
@@ -43,7 +86,7 @@ function draw(){
    }
  }
  let outputs=frame(fields,'Outputs');rule.outputs??=[];if(rule.outputs.some(o=>o.type==='equipment'))el('p',outputs,'Legacy equipment output: assign the reusable item above instead. Matching packing lines are combined in the mission.');
- rule.outputs.forEach((o,i)=>{let p=frame(outputs,'Output '+(i+1));input(p,'Text',o.text,v=>o.text=v);select(p,'Type',(o.type==='equipment'?['task','event','equipment','instruction']:['task','event','instruction']).map(x=>[x,x==='equipment'?'Equipment (legacy)':x]),o.type||'task',v=>o.type=v);input(p,'Checkbox',o.checkbox,v=>o.checkbox=v,'checkbox');deadline(p,o,'Start by','start_by','start_offset_minutes');deadline(p,o,'Ready by','ready_by','offset_minutes');btn(p,'Remove output',()=>{rule.outputs.splice(i,1);draw();});});
+ rule.outputs.forEach((o,i)=>{let p=frame(outputs,'Output '+(i+1));input(p,'Text',o.text,v=>o.text=v);select(p,'Type',(o.type==='equipment'?['task','event','equipment','instruction']:['task','event','instruction']).map(x=>[x,x==='equipment'?'Equipment (legacy)':x]),o.type||'task',v=>{o.type=v;if(v!=='event')for(let k of eventKeys)delete o[k];draw();});if(o.type==='event')eventTiming(p,o);input(p,'Checkbox',o.checkbox,v=>o.checkbox=v,'checkbox');deadline(p,o,'Start by','start_by','start_offset_minutes');deadline(p,o,'Ready by','ready_by','offset_minutes');btn(p,'Remove output',()=>{rule.outputs.splice(i,1);draw();});});
  btn(outputs,'Add output',()=>{rule.outputs.push({text:'',checkbox:true});draw();});schedule(0);
 }
 async function request(values){let res=await fetch('/rule',{method:'POST',body:new URLSearchParams({...values,inline:'1'})});let body=await res.json();if(!res.ok)throw Error(body.error);return body;}
@@ -53,7 +96,7 @@ function schedule(delay){clearTimeout(timer);let token=++generation;document.get
  if(selectedLinks.length)el('p',summary,'Triggers: '+selectedLinks.join(', '));
  for(let [label,ids,values] of [['Equipment',rule.equipment_ids,data.equipmentTargets],['Kits',rule.kit_ids,data.kitTargets]])if(ids?.length)el('p',summary,label+': '+ids.map(k=>values.find(x=>x[0]===k)?.[1]||k).join(', '));
  for(let [k,o] of Object.entries(rule.equipment_options||{})){let bits=[];if(o.checkbox!==undefined)bits.push(o.checkbox?'Checkbox':'No checkbox');for(let [label,key,offset] of [['Start by','start_by','start_offset_minutes'],['Ready by','ready_by','offset_minutes']]){if(key in o)bits.push(label+': '+(o[key]||'?'));if(offset in o)bits.push(label+': '+o[offset]+' min from event');}if(bits.length)el('p',summary,(data.equipmentDetails[k]?.name||k)+': '+bits.join(' · '));}
- for(let o of rule.outputs){let bits=[(o.type||'task')+': '+(o.text||'Untitled'),o.checkbox?'Checkbox':''];for(let [label,key,offset] of [['Start by','start_by','start_offset_minutes'],['Ready by','ready_by','offset_minutes']]){if(key in o)bits.push(label+': '+(o[key]||'?'));if(offset in o)bits.push(label+': '+o[offset]+' min from event');}el('p',summary,bits.filter(Boolean).join(' · '));}document.getElementById('result').textContent='Updating preview…';timer=setTimeout(async()=>{try{let body=await request({op:'preview',old,rule:JSON.stringify(rule),day:document.getElementById('previewday').value,source:document.getElementById('previewsource').value,events:document.getElementById('previewevents').value});if(token!==generation)return;let result=document.getElementById('result');result.replaceChildren();el('p',result,body.message);let cards=el('div',result);cards.className='mission-grid';cards.innerHTML=body.html||'';if(body.diagnostics_html){let d=el('div',result);d.innerHTML=body.diagnostics_html;}let pdf=document.getElementById('previewpdf');pdf.disabled=!body.documents?.length;pdf.onclick=()=>downloadPDF(body.documents);}catch(e){if(token===generation)document.getElementById('result').textContent='Preview: '+e.message;}},delay);}
+ for(let o of rule.outputs){let bits=[(o.type||'task')+': '+(o.text||'Untitled'),o.checkbox?'Checkbox':''];if(o.type==='event'){if(o.time_source==='calendar')bits.push('Calendar time');if(o.time)bits.push('Event start: '+o.time);if(o.end_time)bits.push('End: '+o.end_time);if(o.duration_minutes!==undefined)bits.push('Duration: '+o.duration_minutes+' min');if(o.travel_minutes!==undefined)bits.push('Travel: '+o.travel_minutes+' min');if(o.leave_by)bits.push('Leave by: '+o.leave_by);else if(o.departure_mode==='calculated')bits.push('Calculated departure');}for(let [label,key,offset] of [['Start by','start_by','start_offset_minutes'],['Ready by','ready_by','offset_minutes']]){if(key in o)bits.push(label+': '+(o[key]||'?'));if(offset in o)bits.push(label+': '+o[offset]+' min from event');}el('p',summary,bits.filter(Boolean).join(' · '));}document.getElementById('result').textContent='Updating preview…';timer=setTimeout(async()=>{try{let body=await request({op:'preview',old,rule:JSON.stringify(rule),day:document.getElementById('previewday').value,source:document.getElementById('previewsource').value,events:document.getElementById('previewevents').value});if(token!==generation)return;let result=document.getElementById('result');result.replaceChildren();el('p',result,body.message);let cards=el('div',result);cards.className='mission-grid';cards.innerHTML=body.html||'';if(body.diagnostics_html){let d=el('div',result);d.innerHTML=body.diagnostics_html;}let pdf=document.getElementById('previewpdf');pdf.disabled=!body.documents?.length;pdf.onclick=()=>downloadPDF(body.documents);}catch(e){if(token===generation)document.getElementById('result').textContent='Preview: '+e.message;}},delay);}
 document.getElementById('previewday').onchange=()=>schedule(0);document.getElementById('previewsource').onchange=()=>schedule(0);document.getElementById('previewevents').oninput=()=>schedule(300);
 form.onsubmit=async e=>{e.preventDefault();let error=document.getElementById('saveerror');error.textContent='';try{await request({op:'save',old,rule:JSON.stringify(rule)});dirty=false;location.href='/rules';}catch(err){error.textContent=err.message;}};
 

@@ -4,6 +4,7 @@ from .recipients import name, field, identifier
 from .missions import validate as validate_missions, targets as mission_targets
 from .equipment import validate as validate_equipment, targets as equipment_targets, kit_targets
 from .overrides import validate as validate_overrides
+from .timing import validate_event
 
 def esc(v): return html.escape(str(v),quote=True)
 def validate(c):
@@ -41,6 +42,7 @@ def validate(c):
         cond(r.get('condition'))
         for o in r.get('outputs',[]):
             if not isinstance(o.get('text'),str) or not o['text'].strip():raise ValueError('Output text required')
+            if o.get('type')=='event':validate_event(o)
             for key,offset in [('ready_by','offset_minutes'),('start_by','start_offset_minutes')]:
                 if key in o:time.fromisoformat(o[key])
                 if offset in o and type(o[offset])!=int:raise ValueError('Offset must be an integer')

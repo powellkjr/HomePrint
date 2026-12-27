@@ -1,8 +1,8 @@
-from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+from datetime import date
 from .missions import resolve, definitions
 from .equipment import outputs as equipment_outputs
 from .overrides import active
+from .timing import calendar_clock, event_timing, plus_minutes, serialize, sort_key, clock
 
 def evaluate(config, day, recipient, events, mission="morning"):
     day=date.fromisoformat(day) if isinstance(day,str) else day
@@ -55,18 +55,31 @@ def evaluate(config, day, recipient, events, mission="morning"):
         trace.append({'rule':rid,'event':e.get('id') if e else None,'parent':stack[-1] if stack else None})
         for item in list(r.get('outputs',[]))+equipment_outputs(config,r):
             x=dict(item);x['source']=rid;x['sources']=[rid];x['trigger_chain']=list(stack)
+            start=calendar_clock(e,'start')
+            if x.get('type')=='event':
+                start=event_timing(x,e,day)
+                if e is not None:x['occurrence']=ctx[0]
+                if x.get('time_source')=='calendar' and e is None:
+                    note(rid,'warning','No matched calendar event for '+x['text'])
             valid=True
             for field,offset in [('ready_by','offset_minutes'),('start_by','start_offset_minutes')]:
                 if offset in x:
-                    if not e or not e.get('start') or len(e['start'])<=10:
+                    if start is None:
                         note(rid,'warning','Skipped output "'+x['text']+'": no timed event for '+field);valid=False;break
-                    start=datetime.fromisoformat(e['start']);delta=timedelta(minutes=x.pop(offset))
-                    if e.get('timezone') and start.tzinfo:due=(start.astimezone(timezone.utc)+delta).astimezone(ZoneInfo(e['timezone']))
-                    else:due=start+delta
-                    x[field]=due.strftime('%H:%M') if due.date()==day else due.strftime('%Y-%m-%d %H:%M')
+                    x[field]=serialize(plus_minutes(start,x.pop(offset)),day)
             if not valid:continue
-            if x.get('type')=='event' and e:
-                x['time']=e.get('start','')[11:16];x['occurrence']=ctx[0]
+            if x.get('type')=='event':
+                mode=x.get('departure_mode','fixed' if x.get('leave_by') else 'calculated' if 'travel_minutes' in x else 'none')
+                if mode=='calculated':
+                    if start is not None:
+                        x['leave_by']=serialize(plus_minutes(start,-x['travel_minutes']),day)
+                    else:
+                        note(rid,'warning','No timed event for calculated departure: '+x['text'])
+                elif mode=='none':x.pop('leave_by',None)
+                if x.get('leave_by') and x.get('ready_by'):
+                    ready,leave=clock(x['ready_by'],day),clock(x['leave_by'],day)
+                    if ready and leave and ready.replace(tzinfo=None)>leave.replace(tzinfo=None):
+                        note(rid,'warning','Ready by is later than Leave by: '+x['text'])
             out.append(x)
         for link in r.get('trigger_rules',[]):dispatch(rules[link],ctx,stack+[rid])
     def dispatch(r,ctx,stack):
@@ -116,9 +129,10 @@ def evaluate(config, day, recipient, events, mission="morning"):
             old['sources']=list(dict.fromkeys(old.get('sources',[])+x.get('sources',[])))
             old['trigger_chain']=list(dict.fromkeys(old.get('trigger_chain',[])+x.get('trigger_chain',[])))
             old['checkbox']=old.get('checkbox',False) or x.get('checkbox',False)
-            for field in ('ready_by','start_by'):
+            for field in ('ready_by','start_by','leave_by'):
                 times=[t for t in [old.get(field),x.get(field)] if t]
                 if times:old[field]=min(times,key=lambda t:t if len(t)>5 else day.isoformat()+' '+t)
         else:merged[k]=x;result.append(x)
+    result.sort(key=lambda x:sort_key(x,day))
     details=[{'rule':rid,'name':rules[rid].get('name',rid),'status':'matched' if any(m['status']=='matched' for m in msgs) else 'skipped','messages':msgs} for rid,msgs in diagnostic.items()]
     return {'title':definitions(config)[mission],'mission':mission,'recipient':recipient,'date':day.isoformat(),'items':result,'trace':trace,'diagnostics':details,'overrides':overrides}
