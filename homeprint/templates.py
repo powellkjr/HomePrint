@@ -2,7 +2,7 @@ import html
 from datetime import date
 from .recipients import name
 from .timing import sort_key, format_clock
-from . import icons
+from . import icons, layouts
 
 def esc(x):return html.escape(str(x))
 
@@ -14,7 +14,7 @@ def date_label(value):
 
 def receipt(m,c):
     """Common receipt content for browser and PDF."""
-    rows=[];equipment=False
+    rows=[];equipment=False; layout=layouts.for_document(c,m)
     try:day=date.fromisoformat(m['date'])
     except (KeyError,ValueError,TypeError):day=date(2000,1,1)
     ordered=sorted(enumerate(m['items']),key=lambda v:sort_key(v[1],day))
@@ -33,14 +33,20 @@ def receipt(m,c):
         section=''
         if x.get('type')=='equipment' and not equipment:section='Equipment';equipment=True
         rows.append({'lines':lines,'checkbox':bool(x.get('checkbox')),'section':section,'index':i,'bold':x.get('type')=='ticket_title','icons':icons.for_item(c,x) if not m.get('atomic') or 'icons' in x else []})
+    for row in rows:
+        item=m['items'][row['index']]
+        if item.get('type')=='equipment' and not layout['show_equipment_icons']:row['icons']=[]
+        if not layout['show_text'] and row['icons'] and item.get('type') not in ('event','ticket_title') and not any(item.get(k) for k in ('time','ready_by','start_by','leave_by','location')):row['lines']=row['lines'][1:]
+        if not layout['show_checkboxes']:row['checkbox']=False
     parts=[m.get('subtitle',''),name(c,m['recipient']) if m.get('recipient') else '',date_label(m.get('date'))]
-    return {'title':m['title'],'subtitle':' · '.join(x for x in parts if x),'rows':rows}
+    return {'title':m['title'],'subtitle':' · '.join(x for x in parts if x),'rows':rows,'layout':layout}
 
 def preview(m,c,highlight=None):
-    r=receipt(m,c);parts=[]
+    r=receipt(m,c);parts=[]; l=r['layout']
     for row in r['rows']:
         item=m['items'][row['index']]
         marked=highlight and (highlight in item.get('sources',[]) or highlight in item.get('trigger_chain',[]))
         if row['section']:parts.append('<div class="receipt-section">'+esc(row['section'])+'</div>')
         parts.append('<div class="receipt-item'+(' preview-highlight' if marked else '')+(' receipt-bold' if row['bold'] else '')+'">'+('<span class="receipt-check"></span>' if row['checkbox'] else '')+('<span class="receipt-icons">'+''.join(icons.markup(c,k,30,decorative=True) for k in row['icons'])+'</span>' if row['icons'] else '')+'<div>'+'<br>'.join(esc(line).replace('\n','<br>') for line in row['lines'])+'</div></div>')
-    return '<article class="receipt"><h2>'+esc(r['title'])+'</h2><p class="receipt-subtitle">'+esc(r['subtitle'])+'</p>'+''.join(parts)+'</article>'
+    style=f'--hp-icon:{l["icon_mm"]}mm;--hp-text:{l["text_pt"]}pt;--hp-check:{l["checkbox_pt"]}pt;--hp-space:{l["spacing_pt"]}pt'
+    return f'<article class="receipt layout-{l["position"]} {"no-dividers" if not l["show_dividers"] else ""}" style="{style}"><h2>'+esc(r['title'])+'</h2><p class="receipt-subtitle">'+esc(r['subtitle'])+'</p>'+''.join(parts)+'</article>'

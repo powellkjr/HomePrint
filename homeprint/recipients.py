@@ -1,4 +1,5 @@
 import html, re, json
+from . import layouts, icons
 
 def profile(c, rid):
     v=c.get('recipients',{}).get(rid,rid)
@@ -20,6 +21,7 @@ def change(c,f):
         n=field(f,'name').strip()
         if not n: raise ValueError('Name required')
         old=dict(profile(c,rid)) if rid in rs else {}
+        if 'icon_mm' in f:old['layout']=layouts.from_form(f)
         old.update(name=n,nickname=field(f,'nickname').strip(),enabled=field(f,'enabled')=='1'); rs[rid]=old
         for g,m in gs.items():
             if g in f.get('groups',[]):
@@ -50,10 +52,10 @@ def view(c):
     out='<h2>Recipients and groups</h2><p>Changes save directly to configuration. IDs remain stable.</p>'
     for rid in list(rs)+[None]:
         v=profile(c,rid) if rid is not None else {'name':'','enabled':True}
-        out+=form('recipient',rid,rid is None)+f'<h3>{esc(v["name"]) if rid is not None else "Add recipient"}</h3><label>Display name <input required name="name" value="{esc(v["name"])}"></label><label>Nickname <input name="nickname" value="{esc(v.get("nickname",""))}"></label><label><input type="checkbox" name="enabled" value="1" {"checked" if v.get("enabled",True) else ""}>Enabled</label><p>Groups: '+checks('groups',[(g,g) for g in gs],[g for g,m in gs.items() if rid in m])+'</p><button>Save recipient</button></form>'
+        out+=form('recipient',rid,rid is None)+f'<h3>{esc(v["name"]) if rid is not None else "Add recipient"}</h3><label>Display name <input required name="name" value="{esc(v["name"])}"></label><label>Nickname <input name="nickname" value="{esc(v.get("nickname",""))}"></label><label><input type="checkbox" name="enabled" value="1" {"checked" if v.get("enabled",True) else ""}>Enabled</label><p>Groups: '+checks('groups',[(g,g) for g in gs],[g for g,m in gs.items() if rid in m])+'</p>'+layouts.editor(v.get('layout',{})).replace('<div class="layout-sample"></div>', '<article class="receipt layout-sample"><h2>Morning Mission</h2><p class="receipt-subtitle">Sample preview</p>'+''.join('<div class="receipt-item"><span class="receipt-check"></span><span class="receipt-icons">'+icons.markup(c,k,30,True)+'</span><div>'+label+'</div></div>' for k,label in [('bed','Make your bed'),('toothbrush','Brush your teeth')])+'<div class="receipt-section">Equipment</div><div class="receipt-item sample-equipment"><span class="receipt-check"></span><span class="receipt-icons">'+icons.markup(c,'shirt',30,True)+'</span><div>Bring your shirt</div></div></article>')+'<button>Save recipient</button></form>'
         if rid is not None:out+=delete('delete_recipient',rid)
     out+='<h2>Groups</h2>'
     for g in list(gs)+[None]:
         out+=form('group',g,g is None)+f'<h3>{esc(g) if g is not None else "Add group"}</h3>'+checks('members',[(r,name(c,r)) for r in rs],gs.get(g,[]))+'<button>Save group</button></form>'
         if g is not None:out+=delete('delete_group',g)
-    return out+'<h2>AI context</h2><textarea readonly rows="10">'+esc(json.dumps({'recipients':rs,'groups':gs},indent=2))+'</textarea>'
+    return out+'<script src="/layouts.js"></script><h2>AI context</h2><textarea readonly rows="10">'+esc(json.dumps({'recipients':rs,'groups':gs},indent=2))+'</textarea>'

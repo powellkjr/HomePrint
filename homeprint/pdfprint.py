@@ -41,13 +41,18 @@ def make_pdf(documents,config):
             result.append(current)
         return result
     def prepare(d):
-        r=receipt(d,config); head=wrap(r['title'],WIDTH-2*PAD,'HPBold',14); sub=wrap(r['subtitle'],WIDTH-2*PAD); rows=[]
+        r=receipt(d,config); l=r['layout']; icon=l['icon_mm']*MM; font=l['text_pt']; leading=font+3; check=l['checkbox_pt']; head=wrap(r['title'],WIDTH-2*PAD,'HPBold',14); sub=wrap(r['subtitle'],WIDTH-2*PAD); rows=[]
         for row in r['rows']:
             ids=row['icons']
-            iw=len(ids)*(ICON+ICON_GAP)
-            lines=[l for x in row['lines'] for l in wrap(x,WIDTH-2*PAD-(15 if row['checkbox'] else 0)-iw,'HPBold' if row['bold'] else 'HP')]
-            body=max(len(lines)*LEADING,ICON if ids else 0)
-            rows.append((lines,row['checkbox'],body+7+(20 if row['section'] else 0),row['section'],row['bold'],ids,body))
+            offset=check+7 if row['checkbox'] else 0
+            available=WIDTH-2*PAD-offset
+            above=l['position']=='above' or len(ids)*(icon+ICON_GAP)>available-35
+            per=max(1,int((available+ICON_GAP)//(icon+ICON_GAP)))
+            ih=((len(ids)+per-1)//per)*(icon+ICON_GAP) if ids else 0
+            iw=0 if above else len(ids)*(icon+ICON_GAP)
+            lines=[line for x in row['lines'] for line in wrap(x,available-iw,'HPBold' if row['bold'] else 'HP',font)]
+            body=max(check if row['checkbox'] else 0, (ih+len(lines)*leading if above else max(len(lines)*leading,icon if ids else 0)))
+            rows.append((lines,row['checkbox'],body+l['spacing_pt']+(20 if row['section'] else 0),row['section'],row['bold'],ids,body,l,above,per))
         return head,sub,rows,d.get('atomic',False)
     prepared=[prepare(d) for d in documents]
     def header_height(head,sub):return 2*PAD+17*len(head)+LEADING*len(sub)+6
@@ -98,21 +103,22 @@ def make_pdf(documents,config):
                 pdf.setFont('HP',FONT)
                 for line in sub:cursor-=LEADING;pdf.drawCentredString(x+WIDTH/2,cursor,line)
                 cursor-=6;pdf.setDash();pdf.setLineWidth(.6);pdf.line(x+PAD,cursor,x+WIDTH-PAD,cursor)
-                for lines,check,_,section,bold,ids,body in rows:
+                for lines,check,_,section,bold,ids,body,l,above,per in rows:
+                    font=l['text_pt']; leading=font+3; icon=l['icon_mm']*MM; box=l['checkbox_pt']
                     if section:
+                        if l['show_dividers']:pdf.line(x+PAD,cursor,x+WIDTH-PAD,cursor)
                         cursor-=15;pdf.setFont('HPBold',FONT);pdf.drawString(x+PAD,cursor,section);cursor-=5
-                    pdf.setFont('HPBold' if bold else 'HP',FONT)
-                    top=cursor
-                    cursor-=LEADING
-                    offset=15 if check else 0
-                    if check:pdf.rect(x+PAD,cursor-1,8,8,stroke=1,fill=0)
-                    for key in ids:
-                        pdf.drawImage(ImageReader(io.BytesIO(icons.png(config,key))),x+PAD+offset,top-ICON,ICON,ICON)
-                        offset+=ICON+ICON_GAP
-                    for j,line in enumerate(lines):
-                        if j:cursor-=LEADING
-                        pdf.drawString(x+PAD+offset,cursor,line)
-                    cursor=top-body-7
+                    pdf.setFont('HPBold' if bold else 'HP',font)
+                    top=cursor; offset=box+7 if check else 0
+                    if check:pdf.rect(x+PAD,top-box-2,box,box,stroke=1,fill=0)
+                    for j,key in enumerate(ids):
+                        ix=j%per if above else j; iy=j//per if above else 0
+                        pdf.drawImage(ImageReader(io.BytesIO(icons.png(config,key))),x+PAD+offset+ix*(icon+ICON_GAP),top-icon-iy*(icon+ICON_GAP),icon,icon)
+                    if above:cursor=top-((len(ids)+per-1)//per)*(icon+ICON_GAP)
+                    else:offset+=len(ids)*(icon+ICON_GAP)
+                    for line in lines:
+                        cursor-=leading;pdf.drawString(x+PAD+offset,cursor,line)
+                    cursor=top-body-l['spacing_pt']
                 y=bottom
         # Merge collinear shared edges so nothing is drawn twice.
         groups={}

@@ -84,6 +84,8 @@ class Handler(BaseHTTPRequestHandler):
             self.page(rules_view(json.loads(CONFIG.read_text(encoding='utf-8')),CALENDAR.mode()))
         elif self.path == '/missions':
             self.page(missions_view(json.loads(CONFIG.read_text(encoding='utf-8'))))
+        elif self.path == '/layouts.js':
+            b=Path(__file__).with_name('layouts.js').read_bytes(); self.send_response(200); self.send_header('Content-Type','application/javascript'); self.end_headers(); self.wfile.write(b)
         elif self.path == '/recipients':
             self.page(view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/settings':

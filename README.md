@@ -90,3 +90,10 @@ for a later release. The PDF still uses Letter paper with 80 mm receipts.
 The installer uses a temporary Python file, rather than passing the script
 to Python via stdin. Pillow is required. All new settings are optional, and
 existing private configuration and OAuth files are not rewritten by installation.
+
+## v0.3.3: Recipient mission layouts
+Open Recipients to adjust icon size, text size, checkbox size, row spacing,
+icon position and visibility options. The sample updates before saving.
+Picture-first mode hides routine labels only when an icon is available;
+calendar events and timed instructions retain text. Atomic tickets retain
+standard formatting. Existing recipients use the v0.3.2 default sizes.

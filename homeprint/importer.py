@@ -1,6 +1,7 @@
 """Versioned, non-destructive package import and context export."""
 import copy, hashlib, json
 from .recipients import identifier, esc, profile
+from .layouts import normalize
 from .missions import definitions, groups
 from .rules import validate as rules_validate
 from .tickets import validate as tickets_validate
@@ -31,6 +32,7 @@ def validate(c):
     for k,v in rs.items():
         identifier(k)
         if not isinstance(v,(str,dict)):raise ValueError('Invalid recipient: '+k)
+        if isinstance(v,dict) and 'layout' in v:normalize(v['layout'])
         v=profile(c,k)
         if not isinstance(v.get('name'),str) or not v['name'].strip():raise ValueError('Recipient name required')
         if 'enabled' in v and type(v['enabled']) is not bool:raise ValueError('Recipient enabled must be boolean')
