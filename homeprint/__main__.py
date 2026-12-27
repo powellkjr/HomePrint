@@ -1,56 +1,217 @@
-import json, os, html
+import json, os, html, shutil, threading, tempfile
+from datetime import datetime
+from .recipients import name, enabled, change, view
 from pathlib import Path
-from datetime import date
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 from .engine import evaluate
+from .rules import view as rules_view, change as rule_change, validate as validate_rules
 from .ui import page
 from .version import VERSION
 ROOT=Path(os.environ.get('HOMEPRINT_DATA','data')); ROOT.mkdir(exist_ok=True,parents=True)
 CONFIG=ROOT/'config.json'
-if not CONFIG.exists(): CONFIG.write_text((Path(__file__).resolve().parents[1]/'examples/config.json').read_text())
+if not CONFIG.exists(): CONFIG.write_text((Path(__file__).resolve().parents[1]/'examples/config.json').read_text(encoding='utf-8'),encoding='utf-8')
 def esc(x):return html.escape(str(x))
-def preview(m):
-    return '<article><h2>'+esc(m['title'])+'</h2><p>'+esc(m.get('recipient',''))+' · '+esc(m.get('date',''))+'</p>'+''.join('<p>'+('□ ' if x.get('checkbox') else '')+esc(x.get('time',''))+' '+esc(x['text'])+(' (ready by '+esc(x['ready_by'])+')' if x.get('ready_by') else '')+'</p>' for x in m['items'])+'</article>'
+LOCK=threading.RLock()
+def save(c):
+    backup=ROOT/"backups"; backup.mkdir(exist_ok=True)
+    shutil.copy2(CONFIG,backup/(datetime.now().strftime("%Y%m%d-%H%M%S-%f")+"-config.json"))
+    with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=ROOT,delete=False) as f:
+        json.dump(c,f,indent=2); tmp=Path(f.name)
+    try: tmp.replace(CONFIG)
+    finally: tmp.unlink(missing_ok=True)
+from .templates import preview
+from .simulation import simulate, generate
+from .missions import view as missions_view, change as missions_change, definitions, resolve, targets
+from .pdfprint import make_pdf
+from .equipment import view as equipment_view, change as equipment_change
+from .overrides import view as overrides_view, change as overrides_change
+from .diagnostics import view as diagnostic_view
+from . import importer, tickets
+from .google_calendar import GoogleCalendar, CalendarError, view as calendar_view
+CALENDAR=GoogleCalendar(ROOT)
+PENDING_TICKETS=set()
+def source_options(default):
+    return ''.join('<label class="control"><input type="radio" name="source" value="'+k+'" '+('checked' if default==k else '')+'>'+v+'</label>' for k,v in [('test','Test data'),('live','Live Google Calendar')])
+def event_source(f,c,start,end,force=False):
+    source=f.get('source',[CALENDAR.mode()])[0]
+    if source=='live':
+        events=CALENDAR.fetch(c,start,end,force=force)
+        return events,'Google Calendar (live; all mapped calendars retrieved successfully)'
+    if source!='test':raise ValueError('Choose a calendar source')
+    return json.loads(f.get('events',['[]'])[0]),'Calendar test data only (not live)'
+
 class Handler(BaseHTTPRequestHandler):
+    def local_request(self):
+        host=self.headers.get('Host','').lower()
+        port=self.server.server_address[1]
+        if host not in (f'127.0.0.1:{port}',f'localhost:{port}') and not (port==80 and host in ('127.0.0.1','localhost')):
+            self.send_error(403,'Localhost access only');return False
+        origin=self.headers.get('Origin')
+        if self.command=='POST' and (self.headers.get('Sec-Fetch-Site')=='cross-site' or (origin and origin.lower()!='http://'+host)):
+            self.send_error(403,'Cross-site requests are not allowed');return False
+        return True
     def page(self,body,status=200):
         b=page(body,self.path).encode('utf-8')
         self.send_response(status); self.send_header('Content-Type','text/html; charset=utf-8'); self.end_headers(); self.wfile.write(b)
+    def json_reply(self,body,status=200):
+        b=json.dumps(body).encode(); self.send_response(status); self.send_header("Content-Type","application/json"); self.end_headers(); self.wfile.write(b)
+    def download(self,body,mime,filename):
+        self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Disposition','attachment; filename="'+filename+'"');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
     def do_GET(self):
-        if self.path == '/':
-            self.page('<h2>Today’s missions</h2><div class="panel"><form method="post" action="/generate"><label>Mission date <input type="date" name="day" value="'+date.today().isoformat()+'"></label><button>Preview missions</button><p>Calendar events (JSON fixture)</p><textarea name="events" rows="5">[]</textarea></form></div><div class="panel">Calendar: Test data mode<br>Printer: Preview only</div>')
+        if not self.local_request():return
+        if self.path == '/health':
+            self.send_response(200); self.send_header('Content-Type','text/plain'); self.end_headers(); self.wfile.write(('HomePrint '+VERSION).encode())
+        elif self.path == '/':
+            c=json.loads(CONFIG.read_text(encoding='utf-8'))
+            choices=''.join('<label class="control"><input type="checkbox" name="missions" value="'+esc(k)+'" '+('checked' if k=='morning' else '')+'>'+esc(v)+'</label>' for k,v in targets(c))
+            self.page('<h2>Today’s missions</h2><div class="panel"><form method="post" action="/generate"><label class="control">Mission date <input type="date" name="day" value="'+CALENDAR.today().isoformat()+'"></label><fieldset><legend>Missions</legend>'+choices+'</fieldset><fieldset><legend>Calendar source</legend>'+source_options(CALENDAR.mode())+'</fieldset><details><summary>Test events (ignored in live mode)</summary><textarea name="events" rows="5">[]</textarea></details><button>Preview missions</button></form></div><div class="panel">Calendar: '+esc(CALENDAR.label())+' · <a href="/calendars">Calendar settings</a><br>Printer: PDF or preview</div>')
         elif self.path == '/quick':
-            self.page('<h2>Quick Import</h2><p>Paste mission JSON for a preview.</p><form method="post" action="/import"><textarea name="package" rows="16" placeholder="Paste mission JSON"></textarea><button>Preview import</button></form>')
+            self.page(importer.view())
+        elif self.path == '/export':
+            c=json.loads(CONFIG.read_text(encoding='utf-8'))
+            self.download(json.dumps(importer.export(c),indent=2,ensure_ascii=False).encode(),'application/json','HomePrint-context.json')
+        elif self.path == '/ai-prompt':
+            self.download((Path(__file__).resolve().parents[1]/'ai/system_prompt.md').read_bytes(),'text/markdown; charset=utf-8','HomePrint-AI-instructions.md')
+        elif self.path == '/tickets':
+            self.page(tickets.view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/rules':
-            self.page('<h2>Rules configuration</h2><p>JSON editor. Visual editor planned.</p><form method="post" action="/config"><textarea name="config" rows="24">'+esc(json.dumps(json.loads(CONFIG.read_text()),indent=2))+'</textarea><button>Save configuration</button></form>')
+            self.page(rules_view(json.loads(CONFIG.read_text(encoding='utf-8')),CALENDAR.mode()))
+        elif self.path == '/missions':
+            self.page(missions_view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/recipients':
-            c=json.loads(CONFIG.read_text()); self.page('<h2>Recipients and groups</h2><pre>'+esc(json.dumps({k:c.get(k,{}) for k in ('recipients','groups')},indent=2))+'</pre><a href="/rules">Edit configuration</a>')
+            self.page(view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/settings':
             self.page('<h2>Settings</h2><p>Version '+VERSION+'</p><p>Localhost only. No authentication yet.</p><p>Data directory: '+esc(ROOT.resolve())+'</p>')
-        elif self.path in ('/equipment','/calendars','/schedules','/history'):
+        elif self.path == '/equipment':
+            self.page(equipment_view(json.loads(CONFIG.read_text(encoding='utf-8'))))
+        elif self.path == '/overrides':
+            self.page(overrides_view(json.loads(CONFIG.read_text(encoding='utf-8'))))
+        elif self.path == '/calendars':
+            self.page(calendar_view(json.loads(CONFIG.read_text(encoding='utf-8')),CALENDAR))
+        elif self.path == '/calendar-setup':
+            text=(Path(__file__).resolve().parents[1]/'docs/google-calendar-setup.md').read_text(encoding='utf-8')
+            self.page('<h2>Google Calendar setup</h2><p><a href="https://console.cloud.google.com/">Google Cloud Console</a> · <a href="https://developers.google.com/workspace/calendar/api/quickstart/python">Official Google quickstart</a></p><pre style="white-space:pre-wrap">'+esc(text)+'</pre>')
+        elif self.path in ('/schedules','/history'):
             self.page('<h2>'+esc(self.path[1:].title())+'</h2><p>Not implemented yet.</p>')
         else: self.page('Not found',404)
     def do_POST(self):
+        if not self.local_request():return
         try:
             n=int(self.headers.get('Content-Length','0'))
             if n>1000000:raise ValueError('Request too large')
-            f=parse_qs(self.rfile.read(n).decode()); c=json.loads(CONFIG.read_text())
+            f=parse_qs(self.rfile.read(n).decode(),keep_blank_values=True)
+            with LOCK:
+                self.process(f)
+        except Exception as e:
+            if self.path in ('/rule','/pdf','/ticket-pdf'):self.json_reply({'error':str(e)},400)
+            elif self.path in ('/import','/import-save') and 'f' in locals():self.page(importer.view(f.get('package',[''])[0],str(e)),400)
+            elif self.path=='/calendars':
+                self.page(calendar_view(json.loads(CONFIG.read_text(encoding='utf-8')),CALENDAR,error=str(e)),400)
+            elif self.path=='/generate':
+                self.page('<h2>Mission generation stopped</h2><p class="rule-error" role="alert">'+esc(e)+'</p><p>No missions were generated. <a href="/">Back to Today</a> · <a href="/calendars">Calendar settings</a></p>',400)
+            elif self.path.startswith('/ticket'):self.page('<p class="rule-error">'+esc(e)+'</p><a href="/tickets">Back to tickets</a>',400)
+            else:self.page('<p>Error: '+esc(e)+'</p>',400)
+    def process(self,f):
+            c=json.loads(CONFIG.read_text(encoding='utf-8'))
             if self.path=='/generate':
-                events=json.loads(f['events'][0]); self.page(''.join(preview(evaluate(c,f['day'][0],r,events)) for r in c['recipients']))
+                day=date.fromisoformat(f['day'][0]);events,source=event_source(f,c,day,day+timedelta(days=1),force=True); selected=resolve(c,f.get('missions',[]))
+                docs=generate(c,f['day'][0],events,selected)
+                if not docs:raise ValueError('Select at least one mission with an enabled recipient')
+                button='<form method="post" action="/pdf"><input type="hidden" name="documents" value="'+esc(json.dumps(docs))+'"><button>Print to PDF</button></form><p>Print the downloaded PDF at Actual size (100%).</p>'
+                self.page('<p>'+esc(source)+'</p>'+button+'<div class="mission-grid">'+''.join(preview(m,c) for m in docs)+'</div>'+diagnostic_view(docs,c))
+            elif self.path=='/calendars':
+                op=f.get('op',[''])[0]
+                if op=='discover':
+                    found=CALENDAR.discover();self.page(calendar_view(c,CALENDAR,message=str(len(found))+' calendars found. Select mappings below.'))
+                elif op=='save':
+                    CALENDAR.save_settings(c,f);self.page(calendar_view(c,CALENDAR,message='Calendar mappings saved.'))
+                elif op=='test':
+                    start=date.fromisoformat(f['day'][0]);events=CALENDAR.fetch(c,start,start+timedelta(days=7),force=True)
+                    self.page(calendar_view(c,CALENDAR,message='All mapped calendars retrieved successfully.',events=events))
+                else:raise ValueError('Unknown calendar action')
+            elif self.path=='/pdf':
+                docs=json.loads(f['documents'][0])
+                if not isinstance(docs,list) or not docs or len(docs)>100:raise ValueError('Invalid document selection')
+                pdf=make_pdf(docs,c)
+                self.send_response(200); self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','attachment; filename="HomePrint-missions.pdf"');self.send_header('Content-Length',str(len(pdf)));self.end_headers();self.wfile.write(pdf)
+            elif self.path in ('/equipment','/overrides'):
+                updated=equipment_change(c,f) if self.path=='/equipment' else overrides_change(c,f)
+                save(validate_rules(updated));self.send_response(303);self.send_header('Location',self.path);self.end_headers()
+            elif self.path=='/missions':
+                save(missions_change(c,f));self.send_response(303);self.send_header('Location','/missions');self.end_headers()
             elif self.path=='/import':
-                p=json.loads(f['package'][0]); assert p['schema_version']=='1.0' and p['type']=='mission'; assert isinstance(p['items'],list) and all(isinstance(x['text'],str) for x in p['items']); ids=p['recipients']; selected=[r for r in c['recipients'] if r in ids or any(r in c['groups'].get(g,[]) for g in ids)]; assert selected,'Unknown recipients'; self.page(''.join(preview(dict(p,recipient=r,items=[x for x in p['items'] if not x.get('recipients') or r in x['recipients'] or any(r in c['groups'].get(g,[]) for g in x['recipients'])])) for r in selected))
+                raw=f['package'][0];p=importer.parse(raw)
+                if isinstance(p,dict) and p.get('type')=='mission':
+                    if p.get('schema_version')!='1.0' or not isinstance(p.get('title'),str) or not isinstance(p.get('items'),list) or not isinstance(p.get('recipients'),list):raise ValueError('Invalid one-time mission')
+                    if any(not isinstance(x,dict) or not isinstance(x.get('text'),str) or not x['text'].strip() for x in p['items']):raise ValueError('Mission items need text')
+                    ids=p['recipients']; known=set(c['recipients'])|set(c.get('groups',{}))
+                    if set(ids)-known or any(set(x.get('recipients',[]))-known for x in p['items']):raise ValueError('Unknown recipients')
+                    selected=[r for r in c['recipients'] if enabled(c,r) and (r in ids or any(r in c.get('groups',{}).get(g,[]) for g in ids))]
+                    if not selected:raise ValueError('No enabled recipients')
+                    if not p.get('date'):p['date']=date.today().isoformat()
+                    date.fromisoformat(p['date'])
+                    docs=[dict(p,recipient=r,items=[x for x in p['items'] if not x.get('recipients') or r in x['recipients'] or any(r in c.get('groups',{}).get(g,[]) for g in x['recipients'])]) for r in selected]
+                    button='<form method="post" action="/pdf"><input type="hidden" name="documents" value="'+esc(json.dumps(docs))+'"><button>Print to PDF</button></form>'
+                    self.page(importer.view(raw)+'<h3>One-time mission (not saved)</h3>'+button+'<div class="mission-grid">'+''.join(preview(m,c) for m in docs)+'</div>')
+                else:
+                    new,changes=importer.plan(c,p);self.page(importer.view(raw,changes=changes,token=importer.digest(c,p)))
+            elif self.path=='/import-save':
+                raw=f['package'][0];p=importer.parse(raw)
+                if f.get('token',[''])[0]!=importer.digest(c,p):raise ValueError('Configuration or package changed; preview again before applying')
+                new,changes=importer.plan(c,p)
+                if any(x[2] in ('Update','Add (same name)') for x in changes) and f.get('allow_updates')!=['1']:raise ValueError('Approve replacements or same-name additions first')
+                if any(x[2]!='Unchanged' for x in changes):save(new)
+                self.page('<h2>Import applied</h2><p>Configuration saved. No records were deleted.</p><p><a href="/quick">Import another package</a> · <a href="/rules">Rules</a> · <a href="/tickets">Tickets</a></p>')
+            elif self.path=='/tickets':
+                try:save(tickets.change(c,f))
+                except (ValueError,KeyError) as e:
+                    self.page(tickets.view(c,{k:f.get(k,[''])[0] for k in ('id','title','estimate_minutes','description','recipient')},str(e)),400);return
+                self.send_response(303);self.send_header('Location','/tickets');self.end_headers()
+            elif self.path=='/ticket-edit':
+                self.page(tickets.view(c,tickets.get(c,f['id'][0])))
+            elif self.path=='/ticket-print':
+                self.page(tickets.print_view(c,tickets.get(c,f['id'][0])))
+            elif self.path=='/ticket-pdf':
+                t=tickets.get(c,f['id'][0]);token=f['token'][0]
+                if tickets.fingerprint(t)!=token:raise ValueError('Ticket changed; reopen the print preview')
+                pdf=make_pdf([tickets.document(t)],c)
+                self.download(pdf,'application/pdf','HomePrint-ticket.pdf')
+                PENDING_TICKETS.add((t['id'],token))
+            elif self.path=='/ticket-confirm':
+                k,token=f['id'][0],f['token'][0]
+                if (k,token) not in PENDING_TICKETS:raise ValueError('Download the current ticket PDF before confirming')
+                save(tickets.remove(c,k,token));PENDING_TICKETS.discard((k,token))
+                self.send_response(303);self.send_header('Location','/tickets');self.end_headers()
+            elif self.path=='/recipients':
+                save(importer.validate(change(c,f))); self.send_response(303); self.send_header('Location','/recipients'); self.end_headers()
+            elif self.path=='/rule':
+                if f.get('op')==['toggle']:
+                    rid=f['old'][0]; rule=next(r for r in c['rules'] if r['id']==rid); rule['enabled']=not rule.get('enabled',True); save(c); self.json_reply({'enabled':rule['enabled']}); return
+                if f.get('inline')==['1'] and not json.loads(f['rule'][0]).get('name','').strip():raise ValueError('Display name required')
+                new=rule_change(c,f)
+                if f.get('inline')==['1']:
+                    if f.get('op')==['save']:save(new)
+                    elif f.get('op')==['preview']:
+                        day=f.get('day',[''])[0];start=date.fromisoformat(day) if day else CALENDAR.today()
+                        events,source=event_source(f,new,start,start+timedelta(days=1 if day else 90))
+                        self.json_reply(simulate(new,json.loads(f['rule'][0])['id'],day,events,today=start,source=source)); return
+                    self.json_reply({'ok':True}); return
+                if f.get('op',[''])[0]=='preview':
+                    self.page('<h2>Validated rule (not saved)</h2><pre>'+esc(f['rule'][0])+'</pre><p><a href="/rules">Back to rules</a></p>')
+                else:
+                    save(new); self.send_response(303); self.send_header('Location','/rules'); self.end_headers()
             elif self.path=='/config':
-                new=json.loads(f['config'][0]); assert isinstance(new['rules'],list) and isinstance(new['recipients'],dict); [evaluate(new,date.today(),r,[]) for r in new['recipients']]; tmp=CONFIG.with_suffix('.tmp');tmp.write_text(json.dumps(new,indent=2));tmp.replace(CONFIG);self.page('<p>Saved.</p>')
+                new=json.loads(f['config'][0]); assert isinstance(new['rules'],list) and isinstance(new['recipients'],dict); importer.validate(new); save(new);self.page('<p>Saved.</p>')
             else:self.page('Not found',404)
-        except Exception as e:self.page('<p>Error: '+esc(e)+'</p>',400)
-
 if __name__ == "__main__":
     host = os.environ.get("HOMEPRINT_BIND", "127.0.0.1")
     port = int(os.environ.get("HOMEPRINT_PORT", "8088"))
     if host != "127.0.0.1": raise SystemExit("Prototype must remain on localhost")
     try: server = ThreadingHTTPServer((host,port),Handler)
     except OSError as e: raise SystemExit(f"HomePrint failed to start: {e}")
-    print(f"HomePrint v{VERSION} | Running\nWeb interface: http://{host}:{port}\nCalendar: Test data mode | Printer: Preview only\nPress Ctrl+C to stop.",flush=True)
+    print(f"HomePrint v{VERSION} | Running\nWeb interface: http://{host}:{port}\nCalendar: {CALENDAR.label()} | Printer: Preview only\nPress Ctrl+C to stop.",flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: server.server_close(); print("HomePrint stopped.",flush=True)

@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0",
+  "type": "homeprint_package",
+  "equipment": {"swim-goggles": {"name": "Swim goggles", "checkbox": true}},
+  "rules": [
+    {"id": "pack-swim-goggles", "name": "Pack swim goggles", "activation": "linked_only", "recipients": ["older_child"], "missions": ["morning"], "condition": {"type": "always"}, "equipment_ids": ["swim-goggles"], "outputs": []},
+    {"id": "swimming-class", "name": "Swimming class", "recipients": ["older_child"], "missions": ["morning"], "condition": {"type": "calendar", "contains": "Swimming"}, "outputs": [{"type": "event", "text": "Swimming class"}], "trigger_rules": ["pack-swim-goggles"]}
+  ],
+  "tickets": [{"id":"organize-drawer","title":"Organize utility drawer","estimate_minutes":120,"description":"Sort contents, remove duplicates, and reorganize.","recipient":""}]
+}

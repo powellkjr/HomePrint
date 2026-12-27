@@ -22,3 +22,20 @@ Basic recipient groups, weekday/date/range/calendar title conditions, all/any/no
 
 ## Design baseline
 General-purpose LAN print service, 80 mm phenol-free paper, full automatic cut, dynamic missions from rules and Google Calendar. Schedule generation rather than fixed lists. Separate content engine from renderer and printer. Rules can emit tasks, events, equipment, deadlines or background triggers. One mission per recipient, shared rules through groups. AI import supports one-time missions first; permanent rules, overrides, briefings and bundles later with explicit confirmation. No direct cloud access to Pi. No rewards or completion tracking required.
+
+## v0.2.6: Import packages and physical tickets
+This section supersedes the starter's older import limitations. Quick Import accepts pasted JSON or a local JSON file. Download current configuration and the AI instructions from Quick Import. Packages use explicit stable IDs, show add/update/unchanged diffs, and require confirmation before persistence. Updates replace whole records; omissions do not delete. The old one-time mission format remains preview/PDF only. See examples/package.json for a package using the starter's recipient IDs; use your actual exported IDs instead. Export contains household configuration but not credentials; share it only as appropriate.
+
+Tickets is a separate backlog. Create or edit a task with title, estimated minutes, optional recipient and details. Print opens an 80mm PDF preview. Download, print at 100%, then explicitly confirm physical printing to remove it from active configuration. Canceled prints remain in the backlog. There is no ticket history/status; normal configuration backups may still contain removed tickets. PDF printing requires ReportLab (python -m pip install reportlab).
+
+Mission receipts show weekday/date and equipment in their own section. Reusable items can have per-rule checkbox/deadline settings. Legacy manually entered equipment is retained, and matching packing lines are combined if a single matching library item is also present. No existing config is rewritten by the updater.
+
+Upcoming MVP: read-only Google Calendar, Skylight initial pull (sync later), automatic mission scheduling and printer queue, authenticated LAN/Pi deployment. Home Assistant later. Calendar and physical printer are not connected yet.
+
+## v0.3.0: Google Calendar (read-only)
+See docs/google-calendar-setup.md or Calendars > Google setup instructions.
+Install optional dependencies with `python -m pip install -r requirements-calendar.txt`.
+Authorize locally using `python -m homeprint.calendar_auth`, then refresh and map
+calendars in the web interface. Test fixtures remain available. Live generation
+requires complete mapped-calendar retrieval. No authentication secrets are exported.
+Google OAuth and Pi deployment require local setup; no automatic calendar writes.
