@@ -4,7 +4,7 @@ from .recipients import name, enabled, change, view
 from pathlib import Path
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 from .engine import evaluate
 from .rules import view as rules_view, change as rule_change, validate as validate_rules
 from .ui import page
@@ -28,7 +28,7 @@ from .pdfprint import make_pdf
 from .equipment import view as equipment_view, change as equipment_change
 from .overrides import view as overrides_view, change as overrides_change
 from .diagnostics import view as diagnostic_view
-from . import importer, tickets
+from . import importer, tickets, icons
 from .google_calendar import GoogleCalendar, CalendarError, view as calendar_view
 CALENDAR=GoogleCalendar(ROOT)
 PENDING_TICKETS=set()
@@ -40,7 +40,10 @@ def event_source(f,c,start,end,force=False):
         events=CALENDAR.fetch(c,start,end,force=force)
         return events,'Google Calendar (live; all mapped calendars retrieved successfully)'
     if source!='test':raise ValueError('Choose a calendar source')
-    return json.loads(f.get('events',['[]'])[0]),'Calendar test data only (not live)'
+    from .calendar_display import fixture
+    raw=json.loads(f.get('events',['[]'])[0])
+    if not isinstance(raw,list):raise ValueError('Test events must be a list')
+    return [fixture(c,e) for e in raw],'Calendar test data only (not live)'
 
 class Handler(BaseHTTPRequestHandler):
     def local_request(self):
@@ -61,6 +64,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Disposition','attachment; filename="'+filename+'"');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
     def do_GET(self):
         if not self.local_request():return
+        self.path=urlsplit(self.path).path
         if self.path == '/health':
             self.send_response(200); self.send_header('Content-Type','text/plain'); self.end_headers(); self.wfile.write(('HomePrint '+VERSION).encode())
         elif self.path == '/':
@@ -84,6 +88,8 @@ class Handler(BaseHTTPRequestHandler):
             self.page(view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/settings':
             self.page('<h2>Settings</h2><p>Version '+VERSION+'</p><p>Localhost only. No authentication yet.</p><p>Data directory: '+esc(ROOT.resolve())+'</p>')
+        elif self.path == '/icons':
+            self.page(icons.view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/equipment':
             self.page(equipment_view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/overrides':
@@ -98,6 +104,7 @@ class Handler(BaseHTTPRequestHandler):
         else: self.page('Not found',404)
     def do_POST(self):
         if not self.local_request():return
+        self.path=urlsplit(self.path).path
         try:
             n=int(self.headers.get('Content-Length','0'))
             if n>1000000:raise ValueError('Request too large')
@@ -136,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(docs,list) or not docs or len(docs)>100:raise ValueError('Invalid document selection')
                 pdf=make_pdf(docs,c)
                 self.send_response(200); self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','attachment; filename="HomePrint-missions.pdf"');self.send_header('Content-Length',str(len(pdf)));self.end_headers();self.wfile.write(pdf)
+            elif self.path=='/icons':
+                save(importer.validate(icons.change(c,f)));self.send_response(303);self.send_header('Location','/icons');self.end_headers()
             elif self.path in ('/equipment','/overrides'):
                 updated=equipment_change(c,f) if self.path=='/equipment' else overrides_change(c,f)
                 save(validate_rules(updated));self.send_response(303);self.send_header('Location',self.path);self.end_headers()

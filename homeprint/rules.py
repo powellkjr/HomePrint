@@ -5,6 +5,7 @@ from .missions import validate as validate_missions, targets as mission_targets
 from .equipment import validate as validate_equipment, targets as equipment_targets, kit_targets
 from .overrides import validate as validate_overrides
 from .timing import validate_event
+from . import icons
 
 def esc(v): return html.escape(str(v),quote=True)
 def validate(c):
@@ -40,15 +41,22 @@ def validate(c):
         if set(r.get('recipients') or [])-targets:raise ValueError('Unknown recipient or group')
         if r.get('activation','automatic') not in ('automatic','automatic_or_linked','linked_only'):raise ValueError('Invalid rule activation')
         cond(r.get('condition'))
+        action=r.get('calendar_action','enhance')
+        if action not in ('enhance','hide','move'):raise ValueError('Unknown calendar action')
+        def positive(x):
+            if not x or 'not' in x:return False
+            return x.get('type')=='calendar' or any(positive(y) for y in x.get('all',[])) or (bool(x.get('any')) and all(positive(y) for y in x['any']))
+        if action!='enhance' and (not positive(r.get('condition')) or r.get('activation')=='linked_only'):
+            raise ValueError('Hide or move requires an automatic calendar title condition')
         for o in r.get('outputs',[]):
-            if not isinstance(o.get('text'),str) or not o['text'].strip():raise ValueError('Output text required')
+            if not isinstance(o.get('text'),str) or (not o['text'].strip() and not (o.get('type')=='event' and o.get('use_calendar_title'))):raise ValueError('Output text required')
             if o.get('type')=='event':validate_event(o)
             for key,offset in [('ready_by','offset_minutes'),('start_by','start_offset_minutes')]:
                 if key in o:time.fromisoformat(o[key])
                 if offset in o and type(o[offset])!=int:raise ValueError('Offset must be an integer')
                 if key in o and offset in o:raise ValueError('Choose fixed or relative timing')
         walk(r['id'],[])
-    return validate_overrides(validate_equipment(validate_missions(c)))
+    return icons.validate(validate_overrides(validate_equipment(validate_missions(c))))
 
 def change(c,f):
     c=copy.deepcopy(c); r=json.loads(field(f,'rule')); old=field(f,'old'); ids=[x['id'] for x in c['rules']]
@@ -59,7 +67,7 @@ def change(c,f):
     return validate(c)
 
 def view(c,calendar_mode="test"):
-    data=esc(json.dumps({'rules':c['rules'],'missionTargets':mission_targets(c),'equipmentTargets':equipment_targets(c),'kitTargets':kit_targets(c),'equipmentDetails':c.get('equipment',{}),'kits':c.get('equipment_kits',{}),'targets':[(k,name(c,k)) for k in c['recipients']]+[(k,k+' (group)') for k in c.get('groups',{})]}))
+    data=esc(json.dumps({'rules':c['rules'],'iconCatalog':[(k,n,icons.uri(c,k)) for k,n in icons.catalog(c)],'missionTargets':mission_targets(c),'equipmentTargets':equipment_targets(c),'kitTargets':kit_targets(c),'equipmentDetails':c.get('equipment',{}),'kits':c.get('equipment_kits',{}),'targets':[(k,name(c,k)) for k in c['recipients']]+[(k,k+' (group)') for k in c.get('groups',{})]}))
     from pathlib import Path
     script=Path(__file__).with_name('rules.js').read_text(encoding='utf-8')
     return '<h2>Visual rule editor</h2><p>Choose a rule or create a new one. Empty recipient selection means everyone.</p><div id="ruledata" data-json="'+data+'"></div><div id="rulelist"></div><button type="button" onclick="edit(-1)">New rule</button><form class="panel" method="post" action="/rule" id="editor" hidden><input type="hidden" name="old"><input type="hidden" name="rule"><div id="fields"></div><button name="op" value="save">Save rule</button><p id="saveerror" class="rule-error" role="alert"></p><h3>Summary</h3><div id="summary"></div><h3>Mission preview</h3><p>Next matching date within 90 days, or choose a date below.</p><label class="control">Preview date (optional)<input type="date" id="previewday"></label><label class="control">Calendar source <select id="previewsource"><option value="test" '+('selected' if calendar_mode=='test' else '')+'>Test data</option><option value="live" '+('selected' if calendar_mode=='live' else '')+'>Live Google Calendar</option></select></label><details><summary>Test events (ignored in live mode)</summary><textarea id="previewevents">[]</textarea></details><div id="result" aria-live="polite"></div><button type="button" id="previewpdf" disabled>Print to PDF</button></form><details><summary>Advanced configuration JSON</summary><form method="post" action="/config"><textarea name="config" rows="24">'+esc(json.dumps(c,indent=2))+'</textarea><button>Save configuration</button></form></details><script>'+script+'</script>'

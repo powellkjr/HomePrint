@@ -5,7 +5,7 @@ from .missions import definitions, groups
 from .rules import validate as rules_validate
 from .tickets import validate as tickets_validate
 
-MAPS=('recipients','groups','missions','mission_groups','mission_group_names','equipment','equipment_kits')
+MAPS=('recipients','groups','missions','mission_groups','mission_group_names','equipment','equipment_kits','icons')
 LISTS=('rules','tickets','overrides')
 def digest(c,p):
     return hashlib.sha256(json.dumps([c,p],sort_keys=True,ensure_ascii=False).encode()).hexdigest()

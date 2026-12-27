@@ -18,3 +18,12 @@
 .action-row{display:flex;gap:8px;flex-wrap:wrap}
 .panel pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f8;padding:10px}
 button:disabled{opacity:.5;cursor:not-allowed}
+
+/* Monochrome icons in the library, editor and actual receipt. */
+.icon-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:6px;margin:8px 0;max-height:420px;overflow:auto}
+.icon-choices>label,.icon-choices>div{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:6px;border:1px solid #bbb;border-radius:4px}
+.icon-choices>[hidden]{display:none}.icon-choices small{width:100%;overflow-wrap:anywhere}
+.hp-icon{object-fit:contain;background:white;flex:none}.receipt-icons{display:flex;gap:1mm;flex:none;align-items:flex-start}
+.receipt-icons .hp-icon{width:8mm;height:8mm;display:block}
+.receipt-item>div{min-width:0}
+.icon-picker input[type=search]{max-width:100%}

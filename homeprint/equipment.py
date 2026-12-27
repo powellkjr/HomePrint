@@ -2,6 +2,7 @@
 import copy, uuid
 from datetime import time
 from .recipients import esc,field,identifier
+from . import icons
 
 def targets(c):return [(k,v['name']) for k,v in c.get('equipment',{}).items()]
 def kit_targets(c):return [(k,v['name']) for k,v in c.get('equipment_kits',{}).items()]
@@ -27,7 +28,7 @@ def validate(c):
         for k in r.get('kit_ids',[]):assigned.update(kits[k]['items'])
         for k,o in opts.items():
             if k not in assigned or not isinstance(o,dict):raise ValueError('Options require assigned equipment')
-            if set(o)-{'checkbox','start_by','ready_by','start_offset_minutes','offset_minutes'}:raise ValueError('Unknown equipment option')
+            if set(o)-{'checkbox','start_by','ready_by','start_offset_minutes','offset_minutes','icons'}:raise ValueError('Unknown equipment option')
             if 'checkbox' in o and type(o['checkbox']) is not bool:raise ValueError('Equipment checkbox must be boolean')
             for field,offset in [('start_by','start_offset_minutes'),('ready_by','offset_minutes')]:
                 if field in o:time.fromisoformat(o[field])
@@ -39,7 +40,7 @@ def outputs(c,r):
     items=c.get('equipment',{}); kits=c.get('equipment_kits',{})
     ids=list(r.get('equipment_ids',[]))
     for k in r.get('kit_ids',[]):ids.extend(kits[k]['items'])
-    return [{'type':'equipment','text':items[k]['name'],'checkbox':items[k].get('checkbox',True),'deduplication_key':'equipment:'+k,'equipment_id':k,**r.get('equipment_options',{}).get(k,{})} for k in dict.fromkeys(ids)]
+    return [{'type':'equipment','text':items[k]['name'],'checkbox':items[k].get('checkbox',True),'deduplication_key':'equipment:'+k,'equipment_id':k,**({'icons':items[k]['icons']} if 'icons' in items[k] else {}),**r.get('equipment_options',{}).get(k,{})} for k in dict.fromkeys(ids)]
 
 def change(c,f):
     c=copy.deepcopy(c); items=c.setdefault('equipment',{});kits=c.setdefault('equipment_kits',{})
@@ -52,7 +53,9 @@ def change(c,f):
         del kits[k]
     else:
         if not n:raise ValueError('Name required')
-        if op=='item':items[k]={'name':n,'checkbox':field(f,'checkbox')=='1'}
+        if op=='item':
+            items[k]={'name':n,'checkbox':field(f,'checkbox')=='1'}
+            if f.get('icons'):items[k]['icons']=icons.validate_ids(c,f['icons'])
         elif op=='kit':kits[k]={'name':n,'items':list(dict.fromkeys(f.get('items',[])))}
         else:raise ValueError('Unknown equipment action')
     return validate(c)
@@ -65,7 +68,7 @@ def view(c):
         return f'<form method="post" action="/equipment" onsubmit="return confirm(&quot;Remove this entry?&quot;)"><input type="hidden" name="op" value="delete_{op}"><input type="hidden" name="id" value="{esc(k)}"><button>Delete {op}</button></form>'
     out='<h2>Equipment</h2><p>Define packing items once, then assign them directly or through a kit in the rule editor.</p>'
     for k,v in list(items.items())+[('',{'name':'','checkbox':True})]:
-        out+=form('item',k,v['name'],f'<label class="control"><input type="checkbox" name="checkbox" value="1" {"checked" if v.get("checkbox",True) else ""}>Printed checkbox</label>')
+        out+=form('item',k,v['name'],f'<label class="control"><input type="checkbox" name="checkbox" value="1" {"checked" if v.get("checkbox",True) else ""}>Printed checkbox</label>'+icons.picker(c,'icons',v.get('icons',[])))
         if k:out+=delete('item',k)
     out+='<h2>Equipment kits</h2>'
     for k,v in list(kits.items())+[('',{'name':'','items':[]})]:

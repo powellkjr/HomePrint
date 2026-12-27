@@ -60,3 +60,33 @@ performed. All-day events do not acquire invented times.
 Windows: install the calendar requirements (including tzdata) with the exact
 Python used to start HomePrint. The updater checks dependencies before modifying
 source. Existing data, calendar mappings and credentials are not rewritten.
+
+## v0.3.2: calendar-first missions and icons
+
+Existing mapped Google calendars automatically list events on Morning Mission
+(or the first defined mission if Morning is absent), including all-day events.
+In Calendars choose one or more default missions for each calendar; select
+none for rules-only behavior. Calendar settings are local and not exported
+with household rules. Duplicate shared invitations are merged, retaining
+per-recipient calendar preferences. Rules continue to run on rules-only
+calendars. Matching event outputs enhance the existing calendar occurrence,
+including title, fixed/relative deadlines, departure, duration and icons.
+Manual event outputs remain standalone; use calendar timing for enhancements.
+In a calendar-conditioned rule, select Hide in assigned missions or Move
+to assigned missions to change the event's printed placement. Hide does not
+remove equipment or other task outputs. Multiple move rules combine their
+mission assignments; hide wins in the affected mission. Google remains read-only.
+
+Icons: the Icons page includes original black-and-white pictograms as SVGs
+and supports uploading PNGs or simple SVGs (paths, shapes, groups; no external
+resources, scripts, styles, gradients or filters). Uploads are converted to
+128x128 monochrome PNG and stored inside the household JSON configuration.
+Choose up to three icons per output, equipment item, rule equipment option,
+ticket or calendar. Calendar default icons apply unless overridden by a rule.
+Known routine names receive suggested pictures when no icons are assigned.
+Icon width is 8 mm for preview and PDF. Recipient-specific layouts are planned
+for a later release. The PDF still uses Letter paper with 80 mm receipts.
+
+The installer uses a temporary Python file, rather than passing the script
+to Python via stdin. Pillow is required. All new settings are optional, and
+existing private configuration and OAuth files are not rewritten by installation.

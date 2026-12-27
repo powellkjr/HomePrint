@@ -2,7 +2,7 @@ from html import escape
 from pathlib import Path
 from .version import VERSION
 CSS = Path(__file__).with_name("style.css")
-NAV = [("/", "Today"), ("/quick", "Quick Import"), ("/rules", "Rules"), ("/tickets", "Tickets"), ("/missions", "Missions"), ("/recipients", "Recipients"), ("/equipment", "Equipment"), ("/overrides", "Overrides"), ("/calendars", "Calendars"), ("/schedules", "Schedules"), ("/history", "History"), ("/settings", "Settings")]
+NAV = [("/", "Today"), ("/quick", "Quick Import"), ("/rules", "Rules"), ("/tickets", "Tickets"), ("/missions", "Missions"), ("/recipients", "Recipients"), ("/equipment", "Equipment"), ("/icons", "Icons"), ("/overrides", "Overrides"), ("/calendars", "Calendars"), ("/schedules", "Schedules"), ("/history", "History"), ("/settings", "Settings")]
 def page(body, path):
     active = {"/import-save":"/quick", "/ticket-edit":"/tickets", "/ticket-print":"/tickets", "/ticket-confirm":"/tickets","/generate":"/", "/import":"/quick", "/config":"/rules", "/rule":"/rules"}.get(path,path)
     nav = "".join(f'<a class="{"active" if url == active else ""}" href="{url}">{name}</a>' for url,name in NAV)

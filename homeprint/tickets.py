@@ -1,6 +1,7 @@
 """Physical task backlog: no digital status or completion history."""
 import copy, hashlib, json, uuid
 from .recipients import esc, field, identifier
+from . import icons
 
 def validate(c):
     records=c.get('tickets',[])
@@ -28,6 +29,7 @@ def change(c,f):
     c=copy.deepcopy(c); k=field(f,'id')
     if k:get(c,k)
     t={'id':k or str(uuid.uuid4()),'title':field(f,'title').strip(),'estimate_minutes':int(field(f,'estimate_minutes')), 'description':field(f,'description').strip(),'recipient':field(f,'recipient')}
+    if f.get('icons'):t['icons']=icons.validate_ids(c,f['icons'])
     c['tickets']=[x for x in c.get('tickets',[]) if x['id']!=t['id']]+[t]
     return validate(c)
 
@@ -40,7 +42,7 @@ def effort(minutes):
     return ' '.join(([str(h)+' hr'] if h else [])+([str(m)+' min'] if m else []))
 
 def document(t):
-    rows=[{'text':t['title'],'type':'ticket_title'},{'text':'Estimated effort: '+effort(t['estimate_minutes'])}]
+    rows=[{'text':t['title'],'type':'ticket_title',**({'icons':t['icons']} if 'icons' in t else {})},{'text':'Estimated effort: '+effort(t['estimate_minutes'])}]
     if t.get('description'):rows.append({'text':t['description']})
     return {'title':'TASK TICKET','subtitle':'HP-'+t['id'][:8].upper(), 'recipient':t.get('recipient',''),'items':rows,'atomic':True}
 
@@ -50,7 +52,7 @@ def view(c,editing=None,error=''):
     opts='<option value="">Unassigned</option>'+''.join(f'<option value="{esc(k)}" {"selected" if k==t.get("recipient") else ""}>{esc(name(c,k))}</option>' for k in c['recipients'])
     out='<h2>Tickets</h2><p>Backlog only. Print a task, confirm the physical copy, and move it around on the fridge.</p>'
     if error:out+='<p class="rule-error" role="alert">'+esc(error)+'</p>'
-    out+=f'<form class="panel" method="post" action="/tickets"><h3>{"Edit ticket" if t.get("id") else "New ticket"}</h3><input type="hidden" name="id" value="{esc(t.get("id",""))}"><label class="control">Task <input required maxlength="160" name="title" value="{esc(t.get("title",""))}"></label><label class="control">Estimated effort (minutes) <input required type="number" min="1" max="100000" name="estimate_minutes" value="{esc(t.get("estimate_minutes",60))}"></label><label class="control">Assigned to <select name="recipient">{opts}</select></label><label class="control">Details (optional)<textarea name="description" maxlength="2000" rows="3">{esc(t.get("description",""))}</textarea></label><button>Save ticket</button></form>'
+    out+=f'<form class="panel" method="post" action="/tickets"><h3>{"Edit ticket" if t.get("id") else "New ticket"}</h3><input type="hidden" name="id" value="{esc(t.get("id",""))}"><label class="control">Task <input required maxlength="160" name="title" value="{esc(t.get("title",""))}"></label><label class="control">Estimated effort (minutes) <input required type="number" min="1" max="100000" name="estimate_minutes" value="{esc(t.get("estimate_minutes",60))}"></label><label class="control">Assigned to <select name="recipient">{opts}</select></label><label class="control">Details (optional)<textarea name="description" maxlength="2000" rows="3">{esc(t.get("description",""))}</textarea></label>{icons.picker(c,"icons",t.get("icons",[]))}<button>Save ticket</button></form>'
     out+='<h3>Backlog ('+str(len(c.get('tickets',[])))+')</h3>'
     for t in c.get('tickets',[]):
         k=esc(t['id'])

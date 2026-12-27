@@ -1,18 +1,22 @@
 """Letter PDF imposition. Dimensions in points; one receipt is 80 mm wide."""
 import io
 from .templates import receipt
+from . import icons
 MM=72/25.4
 WIDTH=80*MM
 MARGIN=18
 PAD=4*MM
 FONT=10
 LEADING=13
+ICON=8*MM
+ICON_GAP=3
 
 def make_pdf(documents,config):
     try:
         from reportlab.pdfgen import canvas
         from reportlab.pdfbase.pdfmetrics import stringWidth
         from reportlab.pdfbase import pdfmetrics
+        from reportlab.lib.utils import ImageReader
         from reportlab.pdfbase.ttfonts import TTFont
         import reportlab, pathlib
     except ImportError:
@@ -39,8 +43,11 @@ def make_pdf(documents,config):
     def prepare(d):
         r=receipt(d,config); head=wrap(r['title'],WIDTH-2*PAD,'HPBold',14); sub=wrap(r['subtitle'],WIDTH-2*PAD); rows=[]
         for row in r['rows']:
-            lines=[l for x in row['lines'] for l in wrap(x,WIDTH-2*PAD-(15 if row['checkbox'] else 0),'HPBold' if row['bold'] else 'HP')]
-            rows.append((lines,row['checkbox'],len(lines)*LEADING+7+(20 if row['section'] else 0),row['section'],row['bold']))
+            ids=row['icons']
+            iw=len(ids)*(ICON+ICON_GAP)
+            lines=[l for x in row['lines'] for l in wrap(x,WIDTH-2*PAD-(15 if row['checkbox'] else 0)-iw,'HPBold' if row['bold'] else 'HP')]
+            body=max(len(lines)*LEADING,ICON if ids else 0)
+            rows.append((lines,row['checkbox'],body+7+(20 if row['section'] else 0),row['section'],row['bold'],ids,body))
         return head,sub,rows,d.get('atomic',False)
     prepared=[prepare(d) for d in documents]
     def header_height(head,sub):return 2*PAD+17*len(head)+LEADING*len(sub)+6
@@ -91,16 +98,21 @@ def make_pdf(documents,config):
                 pdf.setFont('HP',FONT)
                 for line in sub:cursor-=LEADING;pdf.drawCentredString(x+WIDTH/2,cursor,line)
                 cursor-=6;pdf.setDash();pdf.setLineWidth(.6);pdf.line(x+PAD,cursor,x+WIDTH-PAD,cursor)
-                for lines,check,_,section,bold in rows:
+                for lines,check,_,section,bold,ids,body in rows:
                     if section:
                         cursor-=15;pdf.setFont('HPBold',FONT);pdf.drawString(x+PAD,cursor,section);cursor-=5
                     pdf.setFont('HPBold' if bold else 'HP',FONT)
+                    top=cursor
                     cursor-=LEADING
+                    offset=15 if check else 0
                     if check:pdf.rect(x+PAD,cursor-1,8,8,stroke=1,fill=0)
+                    for key in ids:
+                        pdf.drawImage(ImageReader(io.BytesIO(icons.png(config,key))),x+PAD+offset,top-ICON,ICON,ICON)
+                        offset+=ICON+ICON_GAP
                     for j,line in enumerate(lines):
                         if j:cursor-=LEADING
-                        pdf.drawString(x+PAD+(15 if check else 0),cursor,line)
-                    cursor-=7
+                        pdf.drawString(x+PAD+offset,cursor,line)
+                    cursor=top-body-7
                 y=bottom
         # Merge collinear shared edges so nothing is drawn twice.
         groups={}

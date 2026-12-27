@@ -11,6 +11,8 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .recipients import esc, enabled, name
+from .calendar_display import preferences, add_display, merge_display
+from .missions import targets as mission_targets
 
 SCOPES=['https://www.googleapis.com/auth/calendar.readonly']
 BASE='https://www.googleapis.com/calendar/v3/'
@@ -121,7 +123,7 @@ def normalize_event(raw,cid,recipients,tz):
         # Copies of the same invitation across calendars share UID and occurrence start.
         identity=json.dumps([uid,value],ensure_ascii=False)
         eid=hashlib.sha256(identity.encode()).hexdigest()
-        return {'id':eid,'title':title,'start':value,'end':end_value,'all_day':all_day,'timezone':tz.key,'recipients':sorted(recipients),'calendar_ids':[cid]}
+        return {'id':eid,'title':title,'start':value,'end':end_value,'all_day':all_day,'timezone':tz.key,'recipients':sorted(recipients),'calendar_ids':[cid],'location':str(raw.get('location') or '')}
     except (KeyError,ValueError,TypeError,AttributeError):raise CalendarError('A Google event had invalid dates or identifiers. No partial result will be used.')
 
 class GoogleCalendar:
@@ -165,7 +167,13 @@ class GoogleCalendar:
         if mode=='live':
             if not self.token.exists():raise CalendarError('Authorize Google before enabling live mode.')
             mapped_recipients(c,mappings)
-        private_write(self.root/'settings.json',{'mode':mode,'timezone':timezone_name,'mappings':mappings});self.cache=None
+        display={}
+        previous=self.settings().get('display',{})
+        for cid in mappings:
+            if 'display:'+cid in f:
+                display[cid]=preferences(c,{'missions':f.get('mission:'+cid,[]),'all_day':'all-day:'+cid in f,'show_end_time':'end:'+cid in f,'show_duration':'duration:'+cid in f,'show_location':'location:'+cid in f,'icons':f.get('icons:'+cid,['calendar'])})
+            else:display[cid]=preferences(c,previous.get(cid))
+        private_write(self.root/'settings.json',{'mode':mode,'timezone':timezone_name,'mappings':mappings,'display':display});self.cache=None
     def label(self):
         return 'Google Calendar (live)' if self.mode()=='live' else 'Test data mode'
     def fetch(self,c,start,end,force=False):
@@ -175,7 +183,8 @@ class GoogleCalendar:
             assigned=mapped_recipients(c,settings.get('mappings',{}))
             if not self.token.exists():raise CalendarError('Google authorization is missing. Run python -m homeprint.calendar_auth.')
             if not 1<=(end-start).days<=90:raise CalendarError('Live calendar range must be between 1 and 90 days.')
-            sig=json.dumps([settings.get('timezone',DEFAULT_ZONE),{k:sorted(v) for k,v in assigned.items()}],sort_keys=True)
+            display={cid:preferences(c,settings.get('display',{}).get(cid)) for cid in assigned}
+            sig=json.dumps([settings.get('timezone',DEFAULT_ZONE),{k:sorted(v) for k,v in assigned.items()},display,mission_targets(c)],sort_keys=True)
             if not force and self.cache and self.cache['sig']==sig and self.cache['start']<=start and self.cache['end']>=end and time.monotonic()-self.cache['time']<CACHE_SECONDS:
                 return copy.deepcopy(self.cache['events'])
             # Discard any previous cache before a fresh request.
@@ -189,6 +198,7 @@ class GoogleCalendar:
                     for raw in rows:
                         e=normalize_event(raw,cid,rs,tz)
                         if e is None:continue
+                        add_display(c,e,rs,display[cid])
                         k=e['id']
                         if k in events:
                             old=events[k]
@@ -196,6 +206,7 @@ class GoogleCalendar:
                             if old['title']!=e['title'] or old['end']!=e['end']:
                                 raise CalendarError('Conflicting copies of a shared calendar event. Check its calendars before generating missions.')
                             old['recipients']=sorted(set(old['recipients'])|set(e['recipients']));old['calendar_ids']=sorted(set(old['calendar_ids'])|set(e['calendar_ids']))
+                            merge_display(old,e)
                         else:events[k]=e
             finally:session.close()
             result=sorted(events.values(),key=lambda e:(e['start'],e['title'],e['id']))
@@ -226,6 +237,15 @@ def view(c,g,message='',error='',events=None):
             for k,n in [('*','Everyone')]+[(k,name(c,k)) for k in c['recipients']]+[(k,k+' (group)') for k in c.get('groups',{})]:
                 out+=f'<label class="control"><input type="checkbox" name="map:{esc(cid)}" value="{esc(k)}" {"checked" if k in selected else ""}>{esc(n)}</label>'
             out+='<p>Leave all unchecked to ignore this calendar.</p>'
+            p=preferences(c,settings.get('display',{}).get(cid))
+            out+='<input type="hidden" name="display:'+esc(cid)+'" value="1"><p><strong>Automatically include events in:</strong> (no missions = rules only)</p>'
+            for mid,label in mission_targets(c):
+                out+=f'<label class="control"><input type="checkbox" name="mission:{esc(cid)}" value="{esc(mid)}" {"checked" if mid in p["missions"] else ""}>{esc(label)}</label>'
+            for field,label,key in [('all-day','Include all-day events','all_day'),('end','Show end time','show_end_time'),('duration','Show duration','show_duration'),('location','Show location','show_location')]:
+                out+=f'<label class="control"><input type="checkbox" name="{field}:{esc(cid)}" value="1" {"checked" if p[key] else ""}>{label}</label>'
+            from .icons import picker
+            out+=picker(c,'icons:'+cid,p['icons'])
+
         out+='</fieldset>'
     if not catalog:out+='<p>Authorize Google and refresh the calendar list first.</p>'
     missing=set(settings.get('mappings',{}))-{x['id'] for x in catalog}

@@ -10,6 +10,14 @@ def evaluate(config, day, recipient, events, mission="morning"):
     out=[]; trace=[]; seen=set(); diagnostic={rid:[] for rid in rules}
     def applies(ids):return not ids or recipient in ids or any(recipient in groups.get(i,[]) for i in ids)
     events=[e for e in events if not e.get('cancelled') and applies(e.get('recipients'))]
+    # Google already merges shared invitations. Explicit fixture IDs also deduplicate.
+    unique=[]; occurrence_keys=set()
+    for e in events:
+        k=(e.get('id'),e.get('start'))
+        if k[0] and k in occurrence_keys:continue
+        if k[0]:occurrence_keys.add(k)
+        unique.append(e)
+    events=unique
     contexts=[None]+list(enumerate(events))
     overrides=active(config,day,recipient,mission)
     def match(c,ctx):
@@ -37,6 +45,29 @@ def evaluate(config, day, recipient, events, mission="morning"):
         for o in overrides:
             if o['kind']=='skip' and (not o.get('rule') or o['rule']==r['id']):return 'Skipped by override'+(': '+o['reason'] if o.get('reason') else '')
         return None
+    # Calendar actions are local presentation changes, never calendar writes.
+    # Hide applies to assigned missions; move replaces the calendar defaults.
+    hidden=set(); moved={}; base={}
+    for ctx in contexts[1:]:
+        idx,e=ctx; target_moves=[]
+        for r in rules.values():
+            action=r.get('calendar_action','enhance')
+            if action not in ('hide','move') or not r.get('enabled',True) or not applies(r.get('recipients')) or r.get('activation')=='linked_only':continue
+            if match(r.get('condition'),None) or not match(r.get('condition'),ctx):continue
+            assigned=resolve(config,r.get('missions'))
+            allowed=[m for m in assigned if not any(o['kind']=='skip' and (not o.get('rule') or o['rule']==r['id']) for o in active(config,day,recipient,m))]
+            if action=='hide' and mission in allowed:hidden.add(idx)
+            if action=='move' and allowed:target_moves.extend(allowed)
+        if target_moves:moved[idx]=set(target_moves)
+        options=e.get('auto_display',{}).get(recipient,{})
+        if idx in hidden or (idx in moved and mission not in moved[idx]):continue
+        if mission not in options and idx not in moved:continue
+        p=options.get(mission,next(iter(options.values()),{}))
+        x={'type':'event','text':e.get('title','Calendar event'),'time_source':'calendar',
+           'source':'calendar','sources':['calendar'],'trigger_chain':[],'occurrence':idx,'calendar_id':e.get('id'),**p}
+        event_timing(x,e,day)
+        if p.get('show_location') and e.get('location'):x['location']=e['location']
+        base[idx]=x;out.append(x)
     def run(r,ctx,stack):
         rid=r['id']
         if rid in stack:raise ValueError('Circular rule: '+rid)
@@ -54,7 +85,22 @@ def evaluate(config, day, recipient, events, mission="morning"):
         note(rid,'matched',why)
         trace.append({'rule':rid,'event':e.get('id') if e else None,'parent':stack[-1] if stack else None})
         for item in list(r.get('outputs',[]))+equipment_outputs(config,r):
-            x=dict(item);x['source']=rid;x['sources']=[rid];x['trigger_chain']=list(stack)
+            x=dict(item)
+            if x.get('type')=='event' and x.get('use_calendar_title') and e is None:
+                note(rid,'warning','Calendar title unavailable; no matched event');continue
+            calendar_output=x.get('type')=='event' and e is not None and x.get('time_source') not in ('manual','none')
+            if calendar_output:
+                idx=ctx[0]
+                if idx in hidden or (idx in moved and mission not in moved[idx]):continue
+                if x.get('use_calendar_title'):x['text']=e.get('title','Calendar event')
+                if idx in base:
+                    for field in ('show_end_time','show_duration','show_location','icons'):
+                        if field not in x and field in base[idx]:x[field]=base[idx][field]
+                    if x.get('show_location') and e.get('location'):x['location']=e['location']
+                x['calendar_id']=e.get('id')
+                x['calendar_enhancement']=True
+                x['explicit_icons']='icons' in item
+            x['source']=rid;x['sources']=[rid];x['trigger_chain']=list(stack)
             start=calendar_clock(e,'start')
             if x.get('type')=='event':
                 start=event_timing(x,e,day)
@@ -121,10 +167,17 @@ def evaluate(config, day, recipient, events, mission="morning"):
     for x in out:
         # Equipment library IDs and legacy equipment keys are stable across kits.
         # Repeated calendar events remain separate, even at the same time.
-        k=('event',x['text'],x.get('time'),x.get('occurrence')) if x.get('type')=='event' else x.get('deduplication_key') or (x.get('type','task'),x['text'],x.get('time'))
+        k=('calendar_occurrence',x['occurrence']) if x.get('type')=='event' and 'occurrence' in x and x.get('time_source') not in ('manual','none') else ('event',x['text'],x.get('time'),x.get('occurrence')) if x.get('type')=='event' else x.get('deduplication_key') or (x.get('type','task'),x['text'],x.get('time'))
         if k in merged:
             old=merged[k]
+            if x.get('calendar_enhancement'):
+                if old.get('source')=='calendar':
+                    old['text']=x['text'];old['source']=x['source']
+                for field in ('show_end_time','show_duration','show_location','location','travel_minutes','departure_mode'):
+                    if field in x:old[field]=x[field]
+                if x.get('explicit_icons'):old['icons']=x['icons']
             if x.get('equipment_id'):
+                if 'icons' in x and 'icons' not in old:old['icons']=x['icons']
                 old['text']=x['text'];old['equipment_id']=x['equipment_id']
             old['sources']=list(dict.fromkeys(old.get('sources',[])+x.get('sources',[])))
             old['trigger_chain']=list(dict.fromkeys(old.get('trigger_chain',[])+x.get('trigger_chain',[])))

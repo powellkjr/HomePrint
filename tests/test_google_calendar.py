@@ -35,7 +35,9 @@ class GoogleTests(unittest.TestCase):
         self.assertEqual(self.calls[1][1]['pageToken'],'second');self.assertIn('team%40group',self.calls[0][0]);self.assertEqual(self.calls[0][1]['singleEvents'],'true')
         docs=generate(self.c,self.d,events,['morning'])
         self.assertTrue(any('Viola lesson'==x['text'] for x in docs[0]['items']))
-        self.assertFalse(any('Viola lesson'==x['text'] for x in docs[1]['items']))
+        self.assertTrue(any('Viola lesson'==x['text'] for x in docs[1]['items']))
+        self.assertEqual(sum(x['text']=='Viola lesson' for x in docs[0]['items']),1)
+        self.assertFalse(any(x.get('type')=='equipment' for x in docs[1]['items']))
         self.assertEqual(len(self.g.fetch(self.c,self.d,self.d+timedelta(days=1))),2);self.assertEqual(len(self.calls),3)
         self.assertIn('last_success',self.g.status())
     def test_failure_no_stale(self):

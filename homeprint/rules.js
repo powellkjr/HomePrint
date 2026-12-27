@@ -57,6 +57,20 @@ function eventTiming(p,o){
 }
 function frame(p,title){let f=el('fieldset',p);f.className='rule-frame';el('legend',f,title);return f;}
 function choose(p,targets,selected,set){let grid=el('div',p);grid.className='choice-grid';for(let [k,t] of targets)input(grid,t,selected.includes(k),v=>{let next=selected.filter(x=>x!==k);if(v)next.push(k);selected=next;set(next);},'checkbox');}
+function iconPicker(p,o){
+ let box=el('details',p);box.open='icons' in o;el('summary',box,'Icons (up to 3)');
+ let search=el('input',box);search.type='search';search.placeholder='Search icons';
+ let grid=el('div',box);grid.className='icon-choices';
+ let selected=o.icons||[],automatic=!('icons' in o);
+ input(box,'Use suggested or inherited icons',automatic,v=>{if(v)delete o.icons;else o.icons=[];draw();},'checkbox');
+ if(automatic)return;
+ for(let [k,label,src] of data.iconCatalog){
+  let wrap=el('label',grid),check=el('input',wrap);check.type='checkbox';check.checked=selected.includes(k);
+  let img=el('img',wrap);img.src=src;img.width=32;img.height=32;img.alt=label;el('span',wrap,label);
+  check.onchange=()=>{let next=o.icons.filter(v=>v!==k);if(check.checked){if(next.length>=3){check.checked=false;alert('Choose up to three icons');return;}next.push(k);}o.icons=next;dirty=true;schedule(0);};
+ }
+ search.oninput=()=>{for(let child of grid.children)child.hidden=!child.textContent.toLowerCase().includes(search.value.toLowerCase());};
+}
 function draw(){
  dirty=true;fields.replaceChildren();
  input(fields,'Display name',rule.name??(old?rule.id:''),v=>rule.name=v);if(rule.name===undefined)rule.name=rule.id;
@@ -66,6 +80,8 @@ function draw(){
  let missionFrame=frame(fields,'Missions');rule.missions??=['morning'];
  choose(missionFrame,data.missionTargets,rule.missions,v=>rule.missions=v);
  let conditions=frame(fields,'Conditions');rule.condition??={type:'always'};condition(conditions,rule.condition,v=>rule.condition=v);
+ select(conditions,'Calendar event action',[['enhance','Include and enhance'],['hide','Hide in assigned missions'],['move','Move to assigned missions']],rule.calendar_action||'enhance',v=>rule.calendar_action=v);
+
  let links=frame(fields,'Linked rules');
  select(links,'Activation',[['automatic','Automatic or linked'],['linked_only','Linked only']],rule.activation==='linked_only'?'linked_only':'automatic',v=>rule.activation=v);
  rule.trigger_rules??=[];choose(links,data.rules.filter(r=>r.id!==rule.id).map(r=>[r.id,r.name||r.id]),rule.trigger_rules,v=>rule.trigger_rules=v);
@@ -82,11 +98,11 @@ function draw(){
    for(let k of assigned){
      let o=rule.equipment_options[k]??={},p=frame(options,data.equipmentDetails[k]?.name||k);
      select(p,'Printed checkbox',[['default','Use equipment default'],['yes','Yes'],['no','No']],o.checkbox===undefined?'default':o.checkbox?'yes':'no',v=>{if(v==='default')delete o.checkbox;else o.checkbox=v==='yes';});
-     deadline(p,o,'Start by','start_by','start_offset_minutes');deadline(p,o,'Ready by','ready_by','offset_minutes');
+     iconPicker(p,o);deadline(p,o,'Start by','start_by','start_offset_minutes');deadline(p,o,'Ready by','ready_by','offset_minutes');
    }
  }
  let outputs=frame(fields,'Outputs');rule.outputs??=[];if(rule.outputs.some(o=>o.type==='equipment'))el('p',outputs,'Legacy equipment output: assign the reusable item above instead. Matching packing lines are combined in the mission.');
- rule.outputs.forEach((o,i)=>{let p=frame(outputs,'Output '+(i+1));input(p,'Text',o.text,v=>o.text=v);select(p,'Type',(o.type==='equipment'?['task','event','equipment','instruction']:['task','event','instruction']).map(x=>[x,x==='equipment'?'Equipment (legacy)':x]),o.type||'task',v=>{o.type=v;if(v!=='event')for(let k of eventKeys)delete o[k];draw();});if(o.type==='event')eventTiming(p,o);input(p,'Checkbox',o.checkbox,v=>o.checkbox=v,'checkbox');deadline(p,o,'Start by','start_by','start_offset_minutes');deadline(p,o,'Ready by','ready_by','offset_minutes');btn(p,'Remove output',()=>{rule.outputs.splice(i,1);draw();});});
+ rule.outputs.forEach((o,i)=>{let p=frame(outputs,'Output '+(i+1));input(p,'Text',o.text,v=>o.text=v);select(p,'Type',(o.type==='equipment'?['task','event','equipment','instruction']:['task','event','instruction']).map(x=>[x,x==='equipment'?'Equipment (legacy)':x]),o.type||'task',v=>{o.type=v;if(v!=='event')for(let k of eventKeys)delete o[k];draw();});if(o.type==='event'){input(p,'Use calendar event title',o.use_calendar_title,v=>{o.use_calendar_title=v;},'checkbox');eventTiming(p,o);}iconPicker(p,o);input(p,'Checkbox',o.checkbox,v=>o.checkbox=v,'checkbox');deadline(p,o,'Start by','start_by','start_offset_minutes');deadline(p,o,'Ready by','ready_by','offset_minutes');btn(p,'Remove output',()=>{rule.outputs.splice(i,1);draw();});});
  btn(outputs,'Add output',()=>{rule.outputs.push({text:'',checkbox:true});draw();});schedule(0);
 }
 async function request(values){let res=await fetch('/rule',{method:'POST',body:new URLSearchParams({...values,inline:'1'})});let body=await res.json();if(!res.ok)throw Error(body.error);return body;}
