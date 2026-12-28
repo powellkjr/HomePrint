@@ -39,6 +39,8 @@ def receipt(m,c):
         if not layout['show_text'] and row['icons'] and item.get('type') not in ('event','ticket_title') and not any(item.get(k) for k in ('time','ready_by','start_by','leave_by','location')):row['lines']=row['lines'][1:]
         if not layout['show_checkboxes']:row['checkbox']=False
     parts=[m.get('subtitle',''),name(c,m['recipient']) if m.get('recipient') else '',date_label(m.get('date'))]
+    if m.get('mission') and m.get('date') and m.get('recipient'):
+        return {'title':f"{name(c,m['recipient'])} - {day:%A} - {day.isoformat()}",'subtitle':m['title'],'rows':rows,'layout':layout}
     return {'title':m['title'],'subtitle':' · '.join(x for x in parts if x),'rows':rows,'layout':layout}
 
 def preview(m,c,highlight=None):

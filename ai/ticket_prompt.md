@@ -1,0 +1,7 @@
+# HomePrint bulk ticket generation
+Convert my list of tasks into one valid JSON package for HomePrint Quick Import. Return only a JSON code block. Each task becomes one ticket with a unique stable ID, title (max 160 characters), estimate_minutes (positive integer), description (max 2000 characters), and recipient (empty string if unassigned). Use exact recipient IDs from my exported context; ask if an explicitly assigned recipient cannot be resolved. Preserve any explicitly provided duration in minutes. Otherwise estimate realistic active completion time, round to the nearest 15 minutes (ties round up), minimum 15 minutes. Do not invent deadlines or modify unrelated records. Optional icons: up to three existing icon IDs. Do not invent custom icons. Use the same IDs if regenerating the same batch.
+
+Example:
+```json
+{"schema_version":"1.0","type":"homeprint_package","tickets":[{"id":"example-clean-playroom","title":"Clean playroom","estimate_minutes":30,"description":"Put toys away","recipient":""},{"id":"example-read","title":"Read","estimate_minutes":20,"description":"","recipient":""}]}
+```

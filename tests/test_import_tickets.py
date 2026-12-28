@@ -49,7 +49,7 @@ class ImportTickets(unittest.TestCase):
         m=evaluate(self.c,'2026-12-31','older_child',[])
         equip=[x for x in m['items'] if x.get('type')=='equipment']
         self.assertEqual(len(equip),1);self.assertEqual(equip[0]['text'],'Viola');self.assertTrue(equip[0]['checkbox']);self.assertEqual(equip[0]['ready_by'],'09:00')
-        r=receipt(m,self.c);self.assertIn('Thursday, December 31, 2026',r['subtitle']);self.assertEqual(r['rows'][-1]['section'],'Equipment')
+        r=receipt(m,self.c);self.assertIn('Thursday - 2026-12-31',r['title']);self.assertEqual(r['rows'][-1]['section'],'Equipment')
         self.assertTrue(make_pdf([m],self.c).startswith(b'%PDF'))
     def test_equipment_relative(self):
         self.c['equipment']={'v':{'name':'Viola'}}

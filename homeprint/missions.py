@@ -30,10 +30,16 @@ def validate(c):
         resolve(c,r.get('missions'))
     return c
 
-def change(c,f):
+def change(c,f,calendar_display=None):
     c=copy.deepcopy(c); m=c.setdefault('missions',copy.deepcopy(DEFAULTS)); g=c.setdefault('mission_groups',copy.deepcopy(DEFAULT_GROUPS))
     labels=c.setdefault('mission_group_names',{'day':'Day'})
     op=field(f,'op'); id=field(f,'id') or str(uuid.uuid4()); title=field(f,'name').strip()
+    if op=='delete':
+        if id in DEFAULTS or id in DEFAULT_GROUPS:raise ValueError('Built-in missions and groups cannot be deleted')
+        if id not in m and id not in g:raise ValueError('Unknown mission or group')
+        if any(id in r.get('missions',[]) for r in c.get('rules',[])) or any(id in o.get('missions',[]) for o in c.get('overrides',[])) or any(id in members for members in g.values()) or any(id in p.get('missions',[]) for p in (calendar_display or {}).values()):raise ValueError('Mission is in use. Remove rule, group, override or calendar assignments first.')
+        m.pop(id,None);g.pop(id,None);labels.pop(id,None)
+        return validate(c)
     if not title:raise ValueError('Name required')
     if op=='mission':
         if id in g:raise ValueError('ID conflict')
@@ -52,6 +58,7 @@ def view(c):
     out='<h2>Missions</h2><p>Assign rules to individual missions or groups. Existing rules default to Morning Mission.</p>'
     for k,v in list(definitions(c).items())+[('', '')]:
         out+=f'<form class="panel" method="post" action="/missions"><input type="hidden" name="op" value="mission"><input type="hidden" name="id" value="{esc(k)}"><label class="control">Mission name <input name="name" required value="{esc(v)}"></label><button>{ "Save mission" if k else "Add mission"}</button></form>'
+        if k and k not in DEFAULTS:out+=delete_form(k)
     out+='<h3>Mission groups</h3>'
     for k, members in list(groups(c).items())+[('',[])]:
         n=c.get('mission_group_names',{}).get(k,k.title())
@@ -59,4 +66,9 @@ def view(c):
         for mid,v in definitions(c).items():
             out+=f'<label class="control"><input type="checkbox" name="members" value="{esc(mid)}" {"checked" if mid in members else ""}>{esc(v)}</label>'
         out+=f'<button>{"Save group" if k else "Add group"}</button></form>'
+        if k and k not in DEFAULT_GROUPS:out+=delete_form(k)
     return out
+
+
+def delete_form(k):
+    return '<form method="post" action="/missions" onsubmit="return confirm(\'Delete this mission or group?\')"><input type="hidden" name="op" value="delete"><input type="hidden" name="id" value="'+html.escape(k,quote=True)+'"><button>Delete</button></form>'

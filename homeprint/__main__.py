@@ -70,7 +70,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == '/':
             c=json.loads(CONFIG.read_text(encoding='utf-8'))
             choices=''.join('<label class="control"><input type="checkbox" name="missions" value="'+esc(k)+'" '+('checked' if k=='morning' else '')+'>'+esc(v)+'</label>' for k,v in targets(c))
-            self.page('<h2>Today’s missions</h2><div class="panel"><form method="post" action="/generate"><label class="control">Mission date <input type="date" name="day" value="'+CALENDAR.today().isoformat()+'"></label><fieldset><legend>Missions</legend>'+choices+'</fieldset><fieldset><legend>Calendar source</legend>'+source_options(CALENDAR.mode())+'</fieldset><details><summary>Test events (ignored in live mode)</summary><textarea name="events" rows="5">[]</textarea></details><button>Preview missions</button></form></div><div class="panel">Calendar: '+esc(CALENDAR.label())+' · <a href="/calendars">Calendar settings</a><br>Printer: PDF or preview</div>')
+            from .preview_page import controls
+            self.page(controls(c,CALENDAR.today().isoformat(),choices,source_options(CALENDAR.mode())))
         elif self.path == '/quick':
             self.page(importer.view())
         elif self.path == '/export':
@@ -78,6 +79,8 @@ class Handler(BaseHTTPRequestHandler):
             self.download(json.dumps(importer.export(c),indent=2,ensure_ascii=False).encode(),'application/json','HomePrint-context.json')
         elif self.path == '/ai-prompt':
             self.download((Path(__file__).resolve().parents[1]/'ai/system_prompt.md').read_bytes(),'text/markdown; charset=utf-8','HomePrint-AI-instructions.md')
+        elif self.path == '/ticket-ai-prompt':
+            self.download((Path(__file__).resolve().parents[1]/'ai/ticket_prompt.md').read_bytes(),'text/markdown; charset=utf-8','HomePrint-ticket-instructions.md')
         elif self.path == '/tickets':
             self.page(tickets.view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/rules':
@@ -114,22 +117,24 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 self.process(f)
         except Exception as e:
-            if self.path in ('/rule','/pdf','/ticket-pdf'):self.json_reply({'error':str(e)},400)
+            if self.path in ('/rule','/pdf','/ticket-pdf','/preview-fragment'):self.json_reply({'error':str(e)},400)
             elif self.path in ('/import','/import-save') and 'f' in locals():self.page(importer.view(f.get('package',[''])[0],str(e)),400)
             elif self.path=='/calendars':
                 self.page(calendar_view(json.loads(CONFIG.read_text(encoding='utf-8')),CALENDAR,error=str(e)),400)
             elif self.path=='/generate':
-                self.page('<h2>Mission generation stopped</h2><p class="rule-error" role="alert">'+esc(e)+'</p><p>No missions were generated. <a href="/">Back to Today</a> · <a href="/calendars">Calendar settings</a></p>',400)
+                self.page('<h2>Mission generation stopped</h2><p class="rule-error" role="alert">'+esc(e)+'</p><p>No missions were generated. <a href="/">Back to Preview</a> · <a href="/calendars">Calendar settings</a></p>',400)
             elif self.path.startswith('/ticket'):self.page('<p class="rule-error">'+esc(e)+'</p><a href="/tickets">Back to tickets</a>',400)
             else:self.page('<p>Error: '+esc(e)+'</p>',400)
     def process(self,f):
             c=json.loads(CONFIG.read_text(encoding='utf-8'))
-            if self.path=='/generate':
+            if self.path in ('/generate','/preview-fragment'):
                 day=date.fromisoformat(f['day'][0]);events,source=event_source(f,c,day,day+timedelta(days=1),force=True); selected=resolve(c,f.get('missions',[]))
-                docs=generate(c,f['day'][0],events,selected)
+                docs=generate(c,f['day'][0],events,selected, f.get('recipients',[]) if 'recipient_filter' in f else None)
                 if not docs:raise ValueError('Select at least one mission with an enabled recipient')
                 button='<form method="post" action="/pdf"><input type="hidden" name="documents" value="'+esc(json.dumps(docs))+'"><button>Print to PDF</button></form><p>Print the downloaded PDF at Actual size (100%).</p>'
-                self.page('<p>'+esc(source)+'</p>'+button+'<div class="mission-grid">'+''.join(preview(m,c) for m in docs)+'</div>'+diagnostic_view(docs,c))
+                body='<p>'+esc(source)+'</p>'+button+'<div class="mission-grid">'+''.join(preview(m,c) for m in docs)+'</div>'+diagnostic_view(docs,c)
+                if self.path=='/preview-fragment':self.json_reply({'html':body})
+                else:self.page(body)
             elif self.path=='/calendars':
                 op=f.get('op',[''])[0]
                 if op=='discover':
@@ -151,7 +156,7 @@ class Handler(BaseHTTPRequestHandler):
                 updated=equipment_change(c,f) if self.path=='/equipment' else overrides_change(c,f)
                 save(validate_rules(updated));self.send_response(303);self.send_header('Location',self.path);self.end_headers()
             elif self.path=='/missions':
-                save(missions_change(c,f));self.send_response(303);self.send_header('Location','/missions');self.end_headers()
+                save(importer.validate(missions_change(c,f,CALENDAR.settings().get('display',{}))));self.send_response(303);self.send_header('Location','/missions');self.end_headers()
             elif self.path=='/import':
                 raw=f['package'][0];p=importer.parse(raw)
                 if isinstance(p,dict) and p.get('type')=='mission':

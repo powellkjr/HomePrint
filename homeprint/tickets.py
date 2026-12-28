@@ -51,6 +51,7 @@ def view(c,editing=None,error=''):
     t=editing or {}
     opts='<option value="">Unassigned</option>'+''.join(f'<option value="{esc(k)}" {"selected" if k==t.get("recipient") else ""}>{esc(name(c,k))}</option>' for k in c['recipients'])
     out='<h2>Tickets</h2><p>Backlog only. Print a task, confirm the physical copy, and move it around on the fridge.</p>'
+    out+='<p><a href="/ticket-ai-prompt">Download AI bulk ticket prompt</a> · <a href="/export">Export context</a> · <a href="/quick">Import ticket JSON</a></p>'
     if error:out+='<p class="rule-error" role="alert">'+esc(error)+'</p>'
     out+=f'<form class="panel" method="post" action="/tickets"><h3>{"Edit ticket" if t.get("id") else "New ticket"}</h3><input type="hidden" name="id" value="{esc(t.get("id",""))}"><label class="control">Task <input required maxlength="160" name="title" value="{esc(t.get("title",""))}"></label><label class="control">Estimated effort (minutes) <input required type="number" min="1" max="100000" name="estimate_minutes" value="{esc(t.get("estimate_minutes",60))}"></label><label class="control">Assigned to <select name="recipient">{opts}</select></label><label class="control">Details (optional)<textarea name="description" maxlength="2000" rows="3">{esc(t.get("description",""))}</textarea></label>{icons.picker(c,"icons",t.get("icons",[]))}<button>Save ticket</button></form>'
     out+='<h3>Backlog ('+str(len(c.get('tickets',[])))+')</h3>'
