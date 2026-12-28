@@ -6,7 +6,7 @@ from .missions import definitions, groups
 from .rules import validate as rules_validate
 from .tickets import validate as tickets_validate
 
-MAPS=('recipients','groups','missions','mission_groups','mission_group_names','equipment','equipment_kits','icons')
+MAPS=('recipients','groups','missions','mission_groups','mission_group_names','equipment','equipment_kits','icons','locations')
 LISTS=('rules','tickets','overrides')
 def digest(c,p):
     return hashlib.sha256(json.dumps([c,p],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -67,7 +67,7 @@ def plan(c,p):
             identifier(k)
             old=dest.get(k)
             status='Unchanged' if k in dest and old==v else 'Update' if k in dest else 'Add'
-            if status=='Add' and key in ('recipients','missions','equipment','equipment_kits','rules','tickets'):
+            if status=='Add' and key in ('recipients','missions','equipment','equipment_kits','rules','tickets','locations'):
                 def label(x):
                     if isinstance(x,str):return x.strip().casefold()
                     if isinstance(x,dict):return str(x.get('name') or x.get('title') or '').strip().casefold()

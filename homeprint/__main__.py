@@ -1,4 +1,4 @@
-import json, os, html, shutil, threading, tempfile
+import json, os, html, shutil, threading, tempfile, uuid
 from datetime import datetime
 from .recipients import name, enabled, change, view
 from pathlib import Path
@@ -28,7 +28,7 @@ from .pdfprint import make_pdf
 from .equipment import view as equipment_view, change as equipment_change
 from .overrides import view as overrides_view, change as overrides_change
 from .diagnostics import view as diagnostic_view
-from . import importer, tickets, icons
+from . import importer, tickets, icons, locations
 from .google_calendar import GoogleCalendar, CalendarError, view as calendar_view
 CALENDAR=GoogleCalendar(ROOT)
 PENDING_TICKETS=set()
@@ -43,7 +43,7 @@ def event_source(f,c,start,end,force=False):
     from .calendar_display import fixture
     raw=json.loads(f.get('events',['[]'])[0])
     if not isinstance(raw,list):raise ValueError('Test events must be a list')
-    return [fixture(c,e) for e in raw],'Calendar test data only (not live)'
+    return [fixture(c,e) for e in raw],('Calendar test data only (not live)' if 'source' in f or raw else 'No live calendar connected; routines only')
 
 class Handler(BaseHTTPRequestHandler):
     def local_request(self):
@@ -69,9 +69,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header('Content-Type','text/plain'); self.end_headers(); self.wfile.write(('HomePrint '+VERSION).encode())
         elif self.path == '/':
             c=json.loads(CONFIG.read_text(encoding='utf-8'))
-            choices=''.join('<label class="control"><input type="checkbox" name="missions" value="'+esc(k)+'" '+('checked' if k=='morning' else '')+'>'+esc(v)+'</label>' for k,v in targets(c))
             from .preview_page import controls
-            self.page(controls(c,CALENDAR.today().isoformat(),choices,source_options(CALENDAR.mode())))
+            self.page(controls(c,CALENDAR.today().isoformat()))
         elif self.path == '/quick':
             self.page(importer.view())
         elif self.path == '/export':
@@ -81,6 +80,8 @@ class Handler(BaseHTTPRequestHandler):
             self.download((Path(__file__).resolve().parents[1]/'ai/system_prompt.md').read_bytes(),'text/markdown; charset=utf-8','HomePrint-AI-instructions.md')
         elif self.path == '/ticket-ai-prompt':
             self.download((Path(__file__).resolve().parents[1]/'ai/ticket_prompt.md').read_bytes(),'text/markdown; charset=utf-8','HomePrint-ticket-instructions.md')
+        elif self.path == '/locations':
+            self.page(locations.view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/tickets':
             self.page(tickets.view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/rules':
@@ -117,10 +118,12 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 self.process(f)
         except Exception as e:
-            if self.path in ('/rule','/pdf','/ticket-pdf','/preview-fragment'):self.json_reply({'error':str(e)},400)
+            if self.path in ('/rule','/pdf','/ticket-pdf','/preview-fragment','/sprint-preview','/sprint-print'):self.json_reply({'error':str(e)},400)
             elif self.path in ('/import','/import-save') and 'f' in locals():self.page(importer.view(f.get('package',[''])[0],str(e)),400)
             elif self.path=='/calendars':
                 self.page(calendar_view(json.loads(CONFIG.read_text(encoding='utf-8')),CALENDAR,error=str(e)),400)
+            elif self.path=='/locations':
+                self.page(locations.view(json.loads(CONFIG.read_text(encoding='utf-8')),str(e)),400)
             elif self.path=='/generate':
                 self.page('<h2>Mission generation stopped</h2><p class="rule-error" role="alert">'+esc(e)+'</p><p>No missions were generated. <a href="/">Back to Preview</a> · <a href="/calendars">Calendar settings</a></p>',400)
             elif self.path.startswith('/ticket'):self.page('<p class="rule-error">'+esc(e)+'</p><a href="/tickets">Back to tickets</a>',400)
@@ -128,10 +131,14 @@ class Handler(BaseHTTPRequestHandler):
     def process(self,f):
             c=json.loads(CONFIG.read_text(encoding='utf-8'))
             if self.path in ('/generate','/preview-fragment'):
-                day=date.fromisoformat(f['day'][0]);events,source=event_source(f,c,day,day+timedelta(days=1),force=True); selected=resolve(c,f.get('missions',[]))
-                docs=generate(c,f['day'][0],events,selected, f.get('recipients',[]) if 'recipient_filter' in f else None)
+                day=date.fromisoformat(f['day'][0]);events,source=event_source(f,c,day,day+timedelta(days=1),force=True)
+                choice=f.get('mission_choice',[None])[0]
+                selected=list(definitions(c)) if choice=='*' else resolve(c,[choice] if choice else f.get('missions',[]))
+                person=f.get('recipient',[None])[0]
+                people=None if person=='*' else [person] if person else f.get('recipients',[]) if 'recipient_filter' in f else None
+                docs=generate(c,f['day'][0],events,selected,people)
                 if not docs:raise ValueError('Select at least one mission with an enabled recipient')
-                button='<form method="post" action="/pdf"><input type="hidden" name="documents" value="'+esc(json.dumps(docs))+'"><button>Print to PDF</button></form><p>Print the downloaded PDF at Actual size (100%).</p>'
+                button='<form class="preview-download" method="post" action="/pdf"><input type="hidden" name="documents" value="'+esc(json.dumps(docs))+'"><button>Print to PDF</button></form><p>Print the downloaded PDF at Actual size (100%).</p>'
                 body='<p>'+esc(source)+'</p>'+button+'<div class="mission-grid">'+''.join(preview(m,c) for m in docs)+'</div>'+diagnostic_view(docs,c)
                 if self.path=='/preview-fragment':self.json_reply({'html':body})
                 else:self.page(body)
@@ -150,6 +157,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(docs,list) or not docs or len(docs)>100:raise ValueError('Invalid document selection')
                 pdf=make_pdf(docs,c)
                 self.send_response(200); self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','attachment; filename="HomePrint-missions.pdf"');self.send_header('Content-Length',str(len(pdf)));self.end_headers();self.wfile.write(pdf)
+            elif self.path=='/locations':
+                save(locations.change(c,f));self.send_response(303);self.send_header('Location','/locations');self.end_headers()
             elif self.path=='/icons':
                 save(importer.validate(icons.change(c,f)));self.send_response(303);self.send_header('Location','/icons');self.end_headers()
             elif self.path in ('/equipment','/overrides'):
@@ -183,8 +192,28 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/tickets':
                 try:save(tickets.change(c,f))
                 except (ValueError,KeyError) as e:
-                    self.page(tickets.view(c,{k:f.get(k,[''])[0] for k in ('id','title','estimate_minutes','description','recipient')},str(e)),400);return
+                    self.page(tickets.view(c,{k:f.get(k,[''])[0] for k in ('id','title','estimate_minutes','description','recipient','location_id')},str(e)),400);return
                 self.send_response(303);self.send_header('Location','/tickets');self.end_headers()
+            elif self.path in ('/sprint-preview','/sprint-print'):
+                records=tickets.selected(c,json.loads(f['selection'][0]))
+                pdf=make_pdf([tickets.document(t,c) for t in records],c)
+                if self.path=='/sprint-print':
+                    batch=str(uuid.uuid4())
+                    folder=ROOT/'sprints';folder.mkdir(exist_ok=True)
+                    artifact=folder/(batch+'.pdf')
+                    artifact.write_bytes(pdf)
+                    try:save(tickets.close(c,records,batch))
+                    except BaseException:
+                        artifact.unlink(missing_ok=True);raise
+                self.download(pdf,'application/pdf','HomePrint-sprint.pdf')
+            elif self.path=='/ticket-reopen':
+                save(tickets.reopen(c,f['id'][0]));self.send_response(303);self.send_header('Location','/tickets');self.end_headers()
+            elif self.path=='/ticket-reprint':
+                t=tickets.get(c,f['id'][0]);self.download(make_pdf([tickets.document(t,c)],c),'application/pdf','HomePrint-ticket.pdf')
+            elif self.path=='/sprint-reprint':
+                batch=str(uuid.UUID(f['id'][0]))
+                if not any(t.get('sprint_id')==batch for t in c.get('tickets',[])):raise ValueError('Unknown sprint')
+                self.download((ROOT/'sprints'/(batch+'.pdf')).read_bytes(),'application/pdf','HomePrint-sprint.pdf')
             elif self.path=='/ticket-edit':
                 self.page(tickets.view(c,tickets.get(c,f['id'][0])))
             elif self.path=='/ticket-print':
@@ -192,13 +221,15 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/ticket-pdf':
                 t=tickets.get(c,f['id'][0]);token=f['token'][0]
                 if tickets.fingerprint(t)!=token:raise ValueError('Ticket changed; reopen the print preview')
-                pdf=make_pdf([tickets.document(t)],c)
+                pdf=make_pdf([tickets.document(t,c)],c)
                 self.download(pdf,'application/pdf','HomePrint-ticket.pdf')
                 PENDING_TICKETS.add((t['id'],token))
             elif self.path=='/ticket-confirm':
                 k,token=f['id'][0],f['token'][0]
                 if (k,token) not in PENDING_TICKETS:raise ValueError('Download the current ticket PDF before confirming')
-                save(tickets.remove(c,k,token));PENDING_TICKETS.discard((k,token))
+                t=tickets.get(c,k)
+                if tickets.fingerprint(t)!=token:raise ValueError('Ticket changed; reopen the print preview')
+                save(tickets.close(c,[t]));PENDING_TICKETS.discard((k,token))
                 self.send_response(303);self.send_header('Location','/tickets');self.end_headers()
             elif self.path=='/recipients':
                 save(importer.validate(change(c,f))); self.send_response(303); self.send_header('Location','/recipients'); self.end_headers()

@@ -1,7 +1,7 @@
 from .recipients import esc,name
 
 def view(documents,config):
-    out='<section class="panel"><h3>Rule diagnostics</h3><p>Calendar test events only. An empty feed is treated as empty for this simulation, not as a verified calendar connection.</p>'
+    out='<section class="panel"><h3>Rule diagnostics</h3><p>Shows which rules matched the selected date, recipients and missions.</p>'
     for m in documents:
         statuses=m.get('diagnostics',[])
         count=sum(r['status']=='matched' for r in statuses)

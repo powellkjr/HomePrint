@@ -97,3 +97,9 @@ icon position and visibility options. The sample updates before saving.
 Picture-first mode hides routine labels only when an icon is available;
 calendar events and timed instructions retain text. Atomic tickets retain
 standard formatting. Existing recipients use the v0.3.2 default sizes.
+
+## v0.3.5: Locations and ticket sprints
+- Preview uses the configured calendar, compact date navigation, recipient/mission selectors, and one PDF button. Test fixtures remain available to automated tests; if no live calendar is configured, only routines are previewed.
+- Locations supports rooms, areas, external addresses, calendar aliases, parents and icons. External calendar matches use the longest normalized matching name/address/alias; ties are not guessed. Rules can match calendar title, raw calendar location, or a saved location.
+- Tickets can use saved locations. Select Add to sprint for each ticket, inspect the preview at the bottom (including optional actual packed Letter sheets), then Print Sprint. The server generates one PDF first, saves it under data/sprints, and closes the selected tickets only after successful generation. Closed tickets remain available to reopen/reprint; closed means issued, not completed. This is not a print queue. Print at actual size.
+- Locations are included in JSON import/export; AI prompts describe location IDs and the existing 15-minute duration estimate convention.

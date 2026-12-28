@@ -1,5 +1,6 @@
 from datetime import date
 from .missions import resolve, definitions
+from . import locations
 from .equipment import outputs as equipment_outputs
 from .overrides import active
 from .timing import calendar_clock, event_timing, plus_minutes, serialize, sort_key, clock
@@ -17,7 +18,7 @@ def evaluate(config, day, recipient, events, mission="morning"):
         if k[0] and k in occurrence_keys:continue
         if k[0]:occurrence_keys.add(k)
         unique.append(e)
-    events=unique
+    events=[dict(e,location_id=locations.match(config,e.get("location"))) for e in unique]
     contexts=[None]+list(enumerate(events))
     overrides=active(config,day,recipient,mission)
     def match(c,ctx):
@@ -32,7 +33,9 @@ def evaluate(config, day, recipient, events, mission="morning"):
         if t=='weekday':return day.weekday() in c['days']
         if t=='date':return day.isoformat()==c['date']
         if t=='range':return c['start']<=day.isoformat()<=c['end']
-        if t=='calendar':return bool(e and c['contains'].casefold() in e.get('title','').casefold())
+        if t in ('calendar','calendar_title'):return bool(e and c['contains'].casefold() in str(e.get('title') or '').casefold())
+        if t=='calendar_location':return bool(e and c['contains'].casefold() in str(e.get('location') or '').casefold())
+        if t=='calendar_place':return bool(e and e.get('location_id')==c.get('location_id'))
         if t=='calendar_absent':return not any(c['contains'].casefold() in x.get('title','').casefold() for x in events)
         raise ValueError('Unknown condition '+t)
     def note(rid,status,reason):
@@ -66,7 +69,8 @@ def evaluate(config, day, recipient, events, mission="morning"):
         x={'type':'event','text':e.get('title','Calendar event'),'time_source':'calendar',
            'source':'calendar','sources':['calendar'],'trigger_chain':[],'occurrence':idx,'calendar_id':e.get('id'),**p}
         event_timing(x,e,day)
-        if p.get('show_location') and e.get('location'):x['location']=e['location']
+        if e.get('location_id'):x['location_id']=e['location_id']
+        if p.get('show_location') and e.get('location'):x['location']=locations.name(config,e['location_id']) if e.get('location_id') else e['location']
         base[idx]=x;out.append(x)
     def run(r,ctx,stack):
         rid=r['id']
@@ -96,10 +100,12 @@ def evaluate(config, day, recipient, events, mission="morning"):
                 if idx in base:
                     for field in ('show_end_time','show_duration','show_location','icons'):
                         if field not in x and field in base[idx]:x[field]=base[idx][field]
-                    if x.get('show_location') and e.get('location'):x['location']=e['location']
+                    if x.get('show_location') and e.get('location'):x['location']=locations.name(config,e['location_id']) if e.get('location_id') else e['location']
+                if e.get('location_id'):x.setdefault('location_id',e['location_id'])
                 x['calendar_id']=e.get('id')
                 x['calendar_enhancement']=True
                 x['explicit_icons']='icons' in item
+            if item.get('location_id'):x['location']=locations.name(config,item['location_id'])
             x['source']=rid;x['sources']=[rid];x['trigger_chain']=list(stack)
             start=calendar_clock(e,'start')
             if x.get('type')=='event':
@@ -173,7 +179,7 @@ def evaluate(config, day, recipient, events, mission="morning"):
             if x.get('calendar_enhancement'):
                 if old.get('source')=='calendar':
                     old['text']=x['text'];old['source']=x['source']
-                for field in ('show_end_time','show_duration','show_location','location','travel_minutes','departure_mode'):
+                for field in ('show_end_time','show_duration','show_location','location','location_id','travel_minutes','departure_mode'):
                     if field in x:old[field]=x[field]
                 if x.get('explicit_icons'):old['icons']=x['icons']
             if x.get('equipment_id'):

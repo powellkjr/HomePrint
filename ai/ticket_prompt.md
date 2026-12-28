@@ -5,3 +5,5 @@ Example:
 ```json
 {"schema_version":"1.0","type":"homeprint_package","tickets":[{"id":"example-clean-playroom","title":"Clean playroom","estimate_minutes":30,"description":"Put toys away","recipient":""},{"id":"example-read","title":"Read","estimate_minutes":20,"description":"","recipient":""}]}
 ```
+
+Assign each task to an existing room, area or other saved location by setting location_id to its exact ID from the context. If location is not provided and cannot reasonably be inferred, omit it or use an empty string. Do not invent addresses or existing location IDs. New tickets are open by default; omit status, closed_at and sprint_id. For edits preserve existing state unless explicitly asked to reopen.
