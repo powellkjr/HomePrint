@@ -44,8 +44,9 @@ _homeprint_impl() (
             if [ "$running" = 1 ]; then homeprint start || return 1; fi
             [ "$rc" = 0 ] || return "$rc"
             homeprint version ;;
+        deploy) shift; "$py" -m homeprint.pi_deploy "$@" ;;
         logs) tail -n 30 "$data_dir/dev.log" ;;
-        *) echo "Usage: homeprint start|stop|status|logs|version|upgrade [check] [package]|export"; return 2 ;;
+        *) echo "Usage: homeprint start|stop|status|logs|version|upgrade [check] [package]|export|deploy [archive] [--host USER@HOST]"; return 2 ;;
     esac
 )
 

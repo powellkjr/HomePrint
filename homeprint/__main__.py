@@ -86,11 +86,11 @@ class Handler(BaseHTTPRequestHandler):
             self.page(importer.view())
         elif self.path == '/export':
             c=json.loads(CONFIG.read_text(encoding='utf-8'))
-            self.download(json.dumps(importer.export(c),indent=2,ensure_ascii=False).encode(),'application/json','HomePrint-context.json')
+            self.download(json.dumps(importer.export(c),indent=2,ensure_ascii=False).encode(),'application/json',f'HomePrint-context-v{VERSION}.json')
         elif self.path == '/ai-prompt':
-            self.download((Path(__file__).resolve().parents[1]/'ai/system_prompt.md').read_bytes(),'text/markdown; charset=utf-8','HomePrint-AI-instructions.md')
+            self.download((f'<!-- HomePrint v{VERSION} -->\n'+(Path(__file__).resolve().parents[1]/'ai/system_prompt.md').read_text(encoding='utf-8')).encode('utf-8'),'text/markdown; charset=utf-8',f'HomePrint-AI-instructions-v{VERSION}.md')
         elif self.path == '/ticket-ai-prompt':
-            self.download((Path(__file__).resolve().parents[1]/'ai/ticket_prompt.md').read_bytes(),'text/markdown; charset=utf-8','HomePrint-ticket-instructions.md')
+            self.download((f'<!-- HomePrint v{VERSION} -->\n'+(Path(__file__).resolve().parents[1]/'ai/ticket_prompt.md').read_text(encoding='utf-8')).encode('utf-8'),'text/markdown; charset=utf-8',f'HomePrint-ticket-instructions-v{VERSION}.md')
         elif self.path == '/locations':
             self.page(locations.view(json.loads(CONFIG.read_text(encoding='utf-8'))))
         elif self.path == '/tickets':
@@ -207,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/tickets':
                 try:save(tickets.change(c,f))
                 except (ValueError,KeyError) as e:
-                    self.page(tickets.view(c,{k:f.get(k,[''])[0] for k in ('id','title','estimate_minutes','description','recipient','location_id')},str(e)),400);return
+                    self.page(tickets.view(c,{k:f.get(k,[''])[0] for k in ('id','title','estimate_minutes','description','recipient','location_id','priority','session_minutes')},str(e)),400);return
                 self.send_response(303);self.send_header('Location','/tickets');self.end_headers()
             elif self.path in ('/sprint-preview','/sprint-print'):
                 records=tickets.selected(c,json.loads(f['selection'][0]))

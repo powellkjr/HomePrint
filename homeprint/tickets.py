@@ -6,6 +6,8 @@ def stamp(): return datetime.now(timezone.utc).isoformat()
 from .recipients import esc, field, identifier
 from . import icons, locations
 
+PRIORITIES = ("URGENT", "NEXT_SPRINT", "BACKLOG")
+
 def validate(c):
     records=c.get('tickets',[])
     if not isinstance(records,list):raise ValueError('Tickets must be a list')
@@ -19,6 +21,7 @@ def validate(c):
         if not isinstance(t.get('description',''),str) or len(t.get('description',''))>2000:raise ValueError('Ticket description must be text (2000 characters max)')
         if t.get('recipient') and t['recipient'] not in c['recipients']:raise ValueError('Unknown ticket recipient')
         if t.get('location_id') and t['location_id'] not in c.get('locations',{}):raise ValueError('Unknown ticket location')
+        if t.get('priority','BACKLOG') not in PRIORITIES:raise ValueError('Invalid ticket priority')
         if t.get('status','open') not in ('open','closed'):raise ValueError('Invalid ticket status')
     duration=c.get('ticket_session_minutes',20)
     if type(duration) is not int or not 1<=duration<=100000:raise ValueError('Invalid default session duration')
@@ -50,6 +53,14 @@ def fingerprint(t):
 def change(c,f):
     c=copy.deepcopy(c); k=field(f,'id')
     op=field(f,'op')
+    if op=='bulk_priority':
+        priority=field(f,'priority'); ids=set(f.get('members',[]))
+        if priority not in PRIORITIES or not ids:raise ValueError('Select tickets and a valid priority')
+        for key in ids:
+            t=get(c,key)
+            if t.get('status','open')!='open':raise ValueError('Cannot edit issued tickets')
+            t['priority']=priority;t['updated_at']=stamp()
+        return validate(c)
     if op=='settings':
         c['ticket_session_minutes']=int(field(f,'ticket_session_minutes'));return validate(c)
     if op=='group':
@@ -63,6 +74,7 @@ def change(c,f):
         return validate(c)
     if k and get(c,k).get('status','open')=='closed':raise ValueError('Reopen this ticket before editing')
     t={'id':k or str(uuid.uuid4()),'title':field(f,'title').strip(),'estimate_minutes':int(field(f,'estimate_minutes')), 'description':field(f,'description').strip(),'recipient':field(f,'recipient'),'location_id':field(f,'location_id')}
+    if 'priority' in f or not k:t['priority']=field(f,'priority') or 'BACKLOG'
     if f.get('icons'):t['icons']=icons.validate_ids(c,f['icons'])
     if k:
         old=get(c,k);old.update(t);t=old
@@ -99,30 +111,33 @@ def view(c,editing=None,error=''):
     out='<h2>Tickets</h2><p>Add to sprint using Add to Bulk, print the combined PDF, and move the physical tickets onto the fridge.</p>'
     
     if error:out+='<p class="rule-error" role="alert">'+esc(error)+'</p>'
-    out+=f'<form class="panel" method="post" action="/tickets"><h3>{"Edit ticket" if t.get("id") else "New ticket"}</h3><input type="hidden" name="id" value="{esc(t.get("id",""))}"><label class="control">Task <input required maxlength="160" name="title" value="{esc(t.get("title",""))}"></label><label class="control">Estimated effort (minutes) <input required type="number" min="1" max="100000" name="estimate_minutes" value="{esc(t.get("estimate_minutes",60))}"></label><label class="control">Session minutes (blank = default) <input type="number" min="1" name="session_minutes" value="{esc(t.get("session_minutes",""))}"></label><label class="control">Assigned to <select name="recipient">{opts}</select></label><label class="control">Location <select name="location_id">{locations.options(c,t.get("location_id",""))}</select></label><label class="control">Details (optional)<textarea name="description" maxlength="2000" rows="3">{esc(t.get("description",""))}</textarea></label>{icons.picker(c,"icons",t.get("icons",[]))}<button>Save ticket</button></form>'
+    priority_opts=''.join(f'<option value="{v}" {"selected" if v==t.get("priority","BACKLOG") else ""}>{v.replace("_"," ")}</option>' for v in PRIORITIES)
+    out+='<div class="management-grid"><section>'
+    out+=f'<form class="panel" method="post" action="/tickets"><h3>{"Edit ticket" if t.get("id") else "New ticket"}</h3><input type="hidden" name="id" value="{esc(t.get("id",""))}"><label class="control">Task <input required maxlength="160" name="title" value="{esc(t.get("title",""))}"></label><label class="control">Estimated effort (minutes) <input required type="number" min="1" max="100000" name="estimate_minutes" value="{esc(t.get("estimate_minutes",60))}"></label><label class="control">Session minutes (blank = default) <input type="number" min="1" name="session_minutes" value="{esc(t.get("session_minutes",""))}"></label><label class="control">Priority <select name="priority">{priority_opts}</select></label><label class="control">Assigned to <select name="recipient">{opts}</select></label><label class="control">Location <select name="location_id">{locations.options(c,t.get("location_id",""))}</select></label><label class="control">Details (optional)<textarea name="description" maxlength="2000" rows="3">{esc(t.get("description",""))}</textarea></label>{icons.picker(c,"icons",t.get("icons",[]))}<button>Save ticket</button></form>'
     opened=[x for x in c.get('tickets',[]) if x.get('status','open')=='open']
     closed=[x for x in c.get('tickets',[]) if x.get('status')=='closed']
     out+=f'<form class="panel" method="post" action="/tickets"><input type="hidden" name="op" value="settings"><label>Default session minutes <input type="number" min="1" name="ticket_session_minutes" value="{c.get("ticket_session_minutes",20)}"></label><button>Save</button></form>'
-    for gid,g in [*c.get('ticket_groups',{}).items(),('',{})]:
+    out+='</section><section><h3>Ticket groups</h3>'
+    for gid,g in [('',{}),*c.get('ticket_groups',{}).items()]:
         members=g.get('members',[])
-        out+=f'<details class="panel"><summary>{esc(g.get("name","New ticket group"))}</summary><form method="post" action="/tickets"><input type="hidden" name="op" value="group"><input type="hidden" name="id" value="{esc(gid)}"><label>Name <input required name="name" value="{esc(g.get("name",""))}"></label>'
+        out+=f'<details class="panel"><summary>{esc(g.get("name","New Group"))}</summary><form method="post" action="/tickets"><input type="hidden" name="op" value="group"><input type="hidden" name="id" value="{esc(gid)}"><label>Name <input required name="name" value="{esc(g.get("name",""))}"></label>'
         for item in c.get('tickets',[]):
             out+=f'<label class="control"><input type="checkbox" name="members" value="{esc(item["id"])}" {"checked" if item["id"] in members else ""}>{esc(item["title"])}</label>'
         out+='<button>Save group</button>'
         if gid:out+=f'<button name="delete" value="1">Delete group</button><button type="button" class="group-add" data-members="{esc(json.dumps(members))}">Add open group tickets to sprint</button>'
         out+='</form></details>'
+    out+='</section></div>'
     out+='<h3 id="open-ticket-count">Open tickets ('+str(len(opened))+')</h3>'
-    import json
-    filter_data={'locations':c.get('locations',{}),'location_groups':c.get('location_groups',{}),'recipients':{k:name(c,k) for k in c['recipients']},'groups':c.get('groups',{})}
+    filter_data={'locations':c.get('locations',{}),'location_groups':c.get('location_groups',{}),'recipients':{k:name(c,k) for k in c['recipients']},'groups':c.get('groups',{}),'ticket_groups':c.get('ticket_groups',{}),'priorities':PRIORITIES}
     out+='<div id="ticket-filters" data-config="'+esc(json.dumps(filter_data))+'"></div>' 
     def metadata(t):
-        return esc(' · '.join([effort(t['estimate_minutes']),name(c,t['recipient']) if t.get('recipient') else 'Unassigned',locations.name(c,t['location_id']) if t.get('location_id') else 'No location']))
+        return esc(' · '.join([effort(t['estimate_minutes']),t.get('priority','BACKLOG').replace('_',' '),name(c,t['recipient']) if t.get('recipient') else 'Unassigned',locations.name(c,t['location_id']) if t.get('location_id') else 'No location']))
     for t in opened:
         k=esc(t['id']); loc=esc(t.get('location_id','')); recipient=esc(t.get('recipient',''))
         def action(route,label,symbol,extra=''):
             confirm = ' onsubmit="return confirm(&quot;Delete ticket?&quot;)"' if route=='ticket-delete' else ''
             return f'<form method="post" action="/{route}"{confirm}><input type="hidden" name="id" value="{k}">{extra}<button title="{label}" aria-label="{label}">{symbol}</button></form>'
-        out+=f'<div class="ticket-compact" data-location="{loc}" data-recipient="{recipient}" data-created="{esc(t.get("created_at",""))}" data-updated="{esc(t.get("updated_at",""))}"><div class="ticket-actions"><button type="button" title="View" aria-label="View" onclick="this.closest(\' .ticket-compact\'.trim()).querySelector(\'details\').open=true">◉</button>'+action('ticket-edit','Edit','✎')+action('ticket-clone','Clone','⧉')+action('ticket-delete','Delete','×',f'<input type="hidden" name="token" value="{fingerprint(t)}">')+action('ticket-print','Print','⎙')+action('tickets','Move up','↑','<input type="hidden" name="op" value="move"><input type="hidden" name="direction" value="-1">')+action('tickets','Move down','↓','<input type="hidden" name="op" value="move"><input type="hidden" name="direction" value="1">')+f'<button type="button" title="Add to Bulk" aria-label="Add to Bulk" class="sprint-toggle" data-id="{k}" data-token="{fingerprint(t)}" data-minutes="{t["estimate_minutes"]}">▤</button></div><div class="ticket-copy"><strong>{esc(t["title"])}</strong><p>{esc(t.get("description",""))}</p><small>{metadata(t)}</small><details><summary>Details</summary>{preview(document(t,c),c)}</details></div><template id="sprint-{k}">{preview(document(t,c),c)}</template></div>'
+        out+=f'<div class="ticket-compact" data-priority="{esc(t.get("priority","BACKLOG"))}" data-location="{loc}" data-recipient="{recipient}" data-created="{esc(t.get("created_at",""))}" data-updated="{esc(t.get("updated_at",""))}"><div class="ticket-actions"><button type="button" title="View" aria-label="View" onclick="this.closest(\' .ticket-compact\'.trim()).querySelector(\'details\').open=true">◉</button>'+action('ticket-edit','Edit','✎')+action('ticket-clone','Clone','⧉')+action('ticket-delete','Delete','×',f'<input type="hidden" name="token" value="{fingerprint(t)}">')+action('ticket-print','Print','⎙')+action('tickets','Move up','↑','<input type="hidden" name="op" value="move"><input type="hidden" name="direction" value="-1">')+action('tickets','Move down','↓','<input type="hidden" name="op" value="move"><input type="hidden" name="direction" value="1">')+f'<button type="button" title="Add to Bulk" aria-label="Add to Bulk" class="sprint-toggle" data-id="{k}" data-token="{fingerprint(t)}" data-minutes="{t["estimate_minutes"]}">▤</button></div><div class="ticket-copy"><strong>{esc(t["title"])}</strong><p>{esc(t.get("description",""))}</p><small>{metadata(t)}</small><details><summary>Details</summary>{preview(document(t,c),c)}</details></div><template id="sprint-{k}">{preview(document(t,c),c)}</template></div>'
 
     out+='<section class="panel" id="sprint"><h3>Sprint preview</h3><p id="sprint-total">No tickets selected.</p><div class="sprint-preview-grid" id="sprint-cards"></div><p id="sprint-status" role="status"></p><button id="sheet-preview" type="button" disabled>Preview letter sheets</button><button id="sprint-print" type="button" disabled>Print Sprint</button><div id="sheet-frame"></div><p>Printing generates a combined PDF and closes the selected tickets. Closed means issued, not completed.</p></section>'
     out+='<details class="closed-tickets"><summary>Closed tickets ('+str(len(closed))+')</summary>'

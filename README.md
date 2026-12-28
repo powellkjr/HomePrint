@@ -106,3 +106,35 @@ standard formatting. Existing recipients use the v0.3.2 default sizes.
 
 ### v0.3.7.1 controls
 Source homeprint-control.sh from the repository root. `homeprint version` reports the working version. `homeprint upgrade check [package]` validates supported Python update packages without writing. `homeprint upgrade [package]` applies an update, preserving whether the server was running. With no path, the latest versioned update in Downloads is selected. `homeprint export` archives committed HEAD to Downloads, replacing the same version archive; commit changes first. Ticket filters apply to open tickets and Bulk adds the matching tickets to the existing sprint selection.
+
+## v0.3.8: Raspberry Pi installation
+
+First-install deployment for Debian ARM64, including the existing Pi-hole host.
+HomePrint stays bound to localhost, with SSH tunnel access. The Pi installation
+uses a root-owned app and virtual environment under /opt/homeprint, a dedicated
+unprivileged homeprint account, and private persistent state at /var/lib/homeprint.
+No household data, calendar tokens, Pi-hole settings or DNS changes are included.
+
+From the Windows Git Bash development repository, install the v0.3.8 update,
+run `homeprint export` to test, commit, push and create the release archive, then
+`homeprint deploy`. The default SSH target is piholeuser@192.168.1.200; override it
+with `HOMEPRINT_PI_HOST` or `homeprint deploy [archive] --host user@host`.
+The deployment performs an initial installation only, not a remote software
+update. It uses the versioned source archive, checks its SHA-256 manifest, and
+runs the tests on the Pi before enabling the systemd service. You will be asked
+for the Pi sudo password. If the venv bootstrap is missing, install python3-venv
+on the Pi and try again. Dependencies install into the dedicated virtualenv.
+
+Open a separate Windows terminal and run:
+`ssh -N -L 18088:127.0.0.1:8088 piholeuser@192.168.1.200`
+then browse http://127.0.0.1:18088. Port 18088 is on Windows, so you can keep
+the local development server on 8088. Leave the SSH tunnel running.
+
+On the Pi, use `homeprint status`, `homeprint version`, `homeprint logs`,
+`homeprint check`, `homeprint restart`, `homeprint start` and `homeprint stop`.
+`homeprint uninstall` stops and removes the managed application and service,
+but preserves /var/lib/homeprint and the service account. Do not use it as a
+routine update method until the production update workflow is ready.
+
+This release does not migrate the development data, add authentication or
+enable LAN access. It does not install a physical printer driver.
