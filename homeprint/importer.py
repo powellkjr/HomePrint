@@ -6,7 +6,7 @@ from .missions import definitions, groups
 from .rules import validate as rules_validate
 from .tickets import validate as tickets_validate
 
-MAPS=('recipients','groups','missions','mission_groups','mission_group_names','equipment','equipment_kits','icons','locations')
+MAPS=('recipients','groups','missions','mission_groups','mission_group_names','equipment','equipment_kits','icons','locations','location_groups','ticket_groups')
 LISTS=('rules','tickets','overrides')
 def digest(c,p):
     return hashlib.sha256(json.dumps([c,p],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -21,6 +21,8 @@ def parse(raw):
     return json.loads(raw,object_pairs_hook=pairs,parse_constant=lambda x:(_ for _ in ()).throw(ValueError('Invalid JSON number: '+x)))
 
 def export(c):
+    from .locations import migrate
+    c=migrate(c)
     p={'schema_version':'1.0','type':'homeprint_package'}
     for k in MAPS+LISTS:
         p[k]=copy.deepcopy(c.get(k,definitions(c) if k=='missions' else groups(c) if k=='mission_groups' else {} if k in MAPS else []))
@@ -66,6 +68,12 @@ def plan(c,p):
         for k,v in records:
             identifier(k)
             old=dest.get(k)
+            if key=='tickets' and old is not None:v={**old,**v}
+            if key=='tickets' and old!=v:
+                from .tickets import stamp
+                v=dict(v)
+                if old is None:v.setdefault('created_at',stamp())
+                v['updated_at']=stamp()
             status='Unchanged' if k in dest and old==v else 'Update' if k in dest else 'Add'
             if status=='Add' and key in ('recipients','missions','equipment','equipment_kits','rules','tickets','locations'):
                 def label(x):

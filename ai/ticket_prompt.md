@@ -7,3 +7,5 @@ Example:
 ```
 
 Assign each task to an existing room, area or other saved location by setting location_id to its exact ID from the context. If location is not provided and cannot reasonably be inferred, omit it or use an empty string. Do not invent addresses or existing location IDs. New tickets are open by default; omit status, closed_at and sprint_id. For edits preserve existing state unless explicitly asked to reopen.
+
+Ticket groups: optional ticket_groups map of stable IDs to {name, members: [ticket IDs]}. Keep distinct tasks separate; do not split identical work into numbered tickets. Use estimate_minutes for total effort and optional session_minutes override (default 20). Printed tickets automatically show session minute boxes.

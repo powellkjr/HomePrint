@@ -43,6 +43,10 @@ def make_pdf(documents,config):
     def prepare(d):
         r=receipt(d,config); l=r['layout']; icon=l['icon_mm']*MM; font=l['text_pt']; leading=font+3; check=l['checkbox_pt']; head=wrap(r['title'],WIDTH-2*PAD,'HPBold',14); sub=wrap(r['subtitle'],WIDTH-2*PAD); rows=[]
         for row in r['rows']:
+            boxes=d['items'][row['index']].get('session_boxes')
+            if boxes:
+                body=((len(boxes)+4)//5)*32
+                rows.append((boxes,False,body+4,'sessions',False,[],body,l,False,5));continue
             ids=row['icons']
             offset=check+7 if row['checkbox'] else 0
             available=WIDTH-2*PAD-offset
@@ -105,6 +109,12 @@ def make_pdf(documents,config):
                 cursor-=6;pdf.setDash();pdf.setLineWidth(.6);pdf.line(x+PAD,cursor,x+WIDTH-PAD,cursor)
                 for lines,check,_,section,bold,ids,body,l,above,per in rows:
                     font=l['text_pt']; leading=font+3; icon=l['icon_mm']*MM; box=l['checkbox_pt']
+                    if section=='sessions':
+                        pdf.setFont('HPBold',11)
+                        for j,n in enumerate(lines):
+                            bx=x+PAD+(j%5)*38;by=cursor-28-(j//5)*32
+                            pdf.rect(bx,by,34,28);pdf.drawCentredString(bx+17,by+10,str(n))
+                        cursor-=body+4;continue
                     if section:
                         if l['show_dividers']:pdf.line(x+PAD,cursor,x+WIDTH-PAD,cursor)
                         cursor-=15;pdf.setFont('HPBold',FONT);pdf.drawString(x+PAD,cursor,section);cursor-=5

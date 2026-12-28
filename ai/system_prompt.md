@@ -78,9 +78,12 @@ Example:
 ```
 
 ## v0.3.5 saved locations and ticket sprints
-The locations map contains stable IDs with name, kind ("room", "area", or "external"), optional address, aliases (array of strings), parent (location ID or empty string), and icons (up to three existing IDs). Calendar locations are matched against external place names, addresses, and aliases. Never invent an address. Use an existing location_id on a ticket or event output when possible.
+The locations map contains stable IDs with name, kind ("room", "area", or "external"), optional address, aliases (array of strings), and icons (up to three existing IDs). Calendar locations are matched against external place names, addresses, and aliases. Never invent an address. Use an existing location_id on a ticket or event output when possible.
+Location groups are stored in location_groups as a map of stable IDs to objects with name and members (array of existing location IDs). A location may belong to multiple groups.
 Calendar title contains: {"type":"calendar","contains":"KidStrong"} (existing rules remain valid; calendar_title is equivalent).
 Calendar location contains: {"type":"calendar_location","contains":"street address or text in the actual event location"}.
 Calendar matches saved location: {"type":"calendar_place","location_id":"existing-location-id"}.
 These positive conditions can enhance, hide or move matched calendar events and trigger linked rules. A calendar_location search does not search the event title. A saved location condition matches resolved external locations.
 Tickets support optional location_id. New tickets omit status (open by default). A closed ticket has been issued for physical work, not necessarily completed. When updating, preserve status, closed_at and sprint_id fields unless the user explicitly requests reopening. Never generate sprint IDs or close tickets through AI.
+
+Ticket groups: optional ticket_groups map of stable IDs to {name, members: [ticket IDs]}. Keep distinct tasks separate; do not split identical work into numbered tickets. Use estimate_minutes for total effort and optional session_minutes override (default 20). Printed tickets automatically show session minute boxes.

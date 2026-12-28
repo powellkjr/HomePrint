@@ -48,6 +48,8 @@ def preview(m,c,highlight=None):
     for row in r['rows']:
         item=m['items'][row['index']]
         marked=highlight and (highlight in item.get('sources',[]) or highlight in item.get('trigger_chain',[]))
+        if item.get('session_boxes'):
+            parts.append('<div class="session-boxes">'+''.join('<span>'+esc(n)+'</span>' for n in item['session_boxes'])+'</div>');continue
         if row['section']:parts.append('<div class="receipt-section">'+esc(row['section'])+'</div>')
         parts.append('<div class="receipt-item'+(' preview-highlight' if marked else '')+(' receipt-bold' if row['bold'] else '')+'">'+('<span class="receipt-check"></span>' if row['checkbox'] else '')+('<span class="receipt-icons">'+''.join(icons.markup(c,k,30,decorative=True) for k in row['icons'])+'</span>' if row['icons'] else '')+'<div>'+'<br>'.join(esc(line).replace('\n','<br>') for line in row['lines'])+'</div></div>')
     style=f'--hp-icon:{l["icon_mm"]}mm;--hp-text:{l["text_pt"]}pt;--hp-check:{l["checkbox_pt"]}pt;--hp-space:{l["spacing_pt"]}pt'

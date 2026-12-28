@@ -15,6 +15,17 @@ if not CONFIG.exists(): CONFIG.write_text((Path(__file__).resolve().parents[1]/'
 def esc(x):return html.escape(str(x))
 LOCK=threading.RLock()
 def save(c):
+    from datetime import timezone
+    old=json.loads(CONFIG.read_text(encoding='utf-8'))
+    previous={t['id']:t for t in old.get('tickets',[])}
+    now=datetime.now(timezone.utc).isoformat()
+    for t in c.get('tickets',[]):
+        prior=previous.get(t['id'])
+        if prior is None:
+            t.setdefault('created_at',now);t.setdefault('updated_at',now)
+        else:
+            if prior.get('created_at'):t['created_at']=prior['created_at']
+            if t!=prior:t['updated_at']=now
     backup=ROOT/"backups"; backup.mkdir(exist_ok=True)
     shutil.copy2(CONFIG,backup/(datetime.now().strftime("%Y%m%d-%H%M%S-%f")+"-config.json"))
     with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=ROOT,delete=False) as f:
@@ -88,6 +99,10 @@ class Handler(BaseHTTPRequestHandler):
             self.page(rules_view(json.loads(CONFIG.read_text(encoding='utf-8')),CALENDAR.mode()))
         elif self.path == '/missions':
             self.page(missions_view(json.loads(CONFIG.read_text(encoding='utf-8'))))
+        elif self.path == '/locations.js':
+            b=Path(__file__).with_name('locations.js').read_bytes(); self.send_response(200); self.send_header('Content-Type','application/javascript'); self.end_headers(); self.wfile.write(b)
+        elif self.path == '/manage.js':
+            b=Path(__file__).with_name('manage.js').read_bytes(); self.send_response(200); self.send_header('Content-Type','application/javascript'); self.end_headers(); self.wfile.write(b)
         elif self.path == '/layouts.js':
             b=Path(__file__).with_name('layouts.js').read_bytes(); self.send_response(200); self.send_header('Content-Type','application/javascript'); self.end_headers(); self.wfile.write(b)
         elif self.path == '/recipients':
@@ -214,6 +229,10 @@ class Handler(BaseHTTPRequestHandler):
                 batch=str(uuid.UUID(f['id'][0]))
                 if not any(t.get('sprint_id')==batch for t in c.get('tickets',[])):raise ValueError('Unknown sprint')
                 self.download((ROOT/'sprints'/(batch+'.pdf')).read_bytes(),'application/pdf','HomePrint-sprint.pdf')
+            elif self.path=='/ticket-clone':
+                t=dict(tickets.get(c,f['id'][0]));t.pop('id');t['title']+=' (copy)';self.page(tickets.view(c,t))
+            elif self.path=='/ticket-delete':
+                save(tickets.remove(c,f['id'][0],f['token'][0]));self.send_response(303);self.send_header('Location','/tickets');self.end_headers()
             elif self.path=='/ticket-edit':
                 self.page(tickets.view(c,tickets.get(c,f['id'][0])))
             elif self.path=='/ticket-print':
@@ -234,6 +253,8 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/recipients':
                 save(importer.validate(change(c,f))); self.send_response(303); self.send_header('Location','/recipients'); self.end_headers()
             elif self.path=='/rule':
+                if f.get('op')==['delete']:
+                    rid=f['old'][0];c['rules']=[r for r in c['rules'] if r['id']!=rid];save(importer.validate(c));self.json_reply({'deleted':True});return
                 if f.get('op')==['toggle']:
                     rid=f['old'][0]; rule=next(r for r in c['rules'] if r['id']==rid); rule['enabled']=not rule.get('enabled',True); save(c); self.json_reply({'enabled':rule['enabled']}); return
                 if f.get('inline')==['1'] and not json.loads(f['rule'][0]).get('name','').strip():raise ValueError('Display name required')

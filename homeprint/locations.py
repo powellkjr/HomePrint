@@ -21,6 +21,26 @@ def validate(c):
         while k:
             if k in seen:raise ValueError('Circular parent locations')
             seen.add(k);k=catalog[k].get('parent')
+    gs=c.get('location_groups',{})
+    if not isinstance(gs,dict):raise ValueError('Location groups must be an object')
+    for key,g in gs.items():
+        identifier(key)
+        if key in catalog or not isinstance(g,dict) or not isinstance(g.get('name'),str) or not g['name'].strip():raise ValueError('Invalid location group')
+        members=g.get('members',[])
+        if not isinstance(members,list) or any(not isinstance(m,str) or m not in catalog for m in members):raise ValueError('Unknown location group member')
+    return c
+
+def migrate(c):
+    c=copy.deepcopy(c); validate(c)
+    catalog=c.get('locations',{}); gs=c.setdefault('location_groups',{})
+    for key,p in catalog.items():
+        members=[k for k,v in catalog.items() if v.get('parent')==key]
+        if members:
+            gid='legacy_'+key
+            while gid in catalog or (gid in gs and gs[gid].get('name')!=p['name']):gid+='_' 
+            g=gs.setdefault(gid,{'name':p['name'],'members':[]})
+            g['members']=list(dict.fromkeys(g['members']+members))
+    for p in catalog.values():p.pop('parent',None)
     return c
 
 def name(c,key):
@@ -46,20 +66,39 @@ def options(c,selected='',exclude=None):
     return '<option value="">None / unassigned</option>'+''.join(f'<option value="{esc(k)}" {"selected" if selected==k else ""}>{esc(name(c,k))}</option>' for k in c.get('locations',{}) if k!=exclude)
 
 def change(c,f):
-    c=copy.deepcopy(c); catalog=c.setdefault('locations',{});k=field(f,'id') or str(uuid.uuid4());identifier(k)
-    if field(f,'op')=='delete':
-        if k not in catalog:raise ValueError('Unknown location')
-        del catalog[k] # global validation rejects referenced locations
+    c=migrate(c); catalog=c.setdefault('locations',{}); gs=c['location_groups']; k=field(f,'id') or str(uuid.uuid4());identifier(k)
+    op=field(f,'op'); target=gs if op in ('group','delete_group') else catalog
+    if op in ('delete','delete_group'):
+        if k not in target:raise ValueError('Unknown object')
+        del target[k]
+    elif op=='group':
+        if field(f,'id') and k not in gs:raise ValueError('Unknown group')
+        gs[k]={'name':field(f,'name').strip(),'members':list(dict.fromkeys(f.get('members',[])))}
     else:
-        catalog[k]={'name':field(f,'name').strip(),'kind':field(f,'kind','external'),'address':field(f,'address').strip(),'aliases':list(dict.fromkeys(x.strip() for x in field(f,'aliases').splitlines() if x.strip())),'parent':field(f,'parent'),'icons':f.get('icons',[])}
+        if field(f,'id') and k not in catalog:raise ValueError('Unknown location')
+        catalog[k]={'name':field(f,'name').strip(),'kind':field(f,'kind','external'),'address':field(f,'address').strip(),'aliases':list(dict.fromkeys(x.strip() for x in field(f,'aliases').splitlines() if x.strip())),'icons':f.get('icons',[])}
     from .importer import validate as validate_config
     return validate_config(c)
 
 def view(c,error=''):
-    out='<h2>Locations</h2><p>Use rooms and areas for tickets. External places match calendar locations by name, address or alias. Enter aliases one per line.</p>'
+    import json
+    c=migrate(c)
+    out='<h2>Locations</h2><p>Manage rooms, areas and external destinations. Groups can share members.</p>'
     if error:out+='<p class="rule-error">'+esc(error)+'</p>'
-    for k,p in [*c.get('locations',{}).items(),('',{})]:
-        kinds=''.join(f'<option value="{t}" {"selected" if p.get("kind","external")==t else ""}>{t.title()}</option>' for t in KINDS)
-        out+=f'<form class="panel" method="post" action="/locations"><h3>{esc(p.get("name","Add location"))}</h3><input type="hidden" name="id" value="{esc(k)}"><label class="control">Name <input name="name" required value="{esc(p.get("name",""))}"></label><label class="control">Type <select name="kind">{kinds}</select></label><label class="control">Address <input name="address" value="{esc(p.get("address",""))}"></label><label>Calendar aliases<textarea name="aliases" rows="3">{esc(chr(10).join(p.get("aliases",[])))}</textarea></label><label class="control">Parent location <select name="parent">{options(c,p.get("parent",""),k)}</select></label>{icons.picker(c,"icons",p.get("icons",[]))}<button>Save location</button></form>'
-        if k:out+=f'<form method="post" action="/locations" onsubmit="return confirm(\'Delete location?\')"><input type="hidden" name="id" value="{esc(k)}"><button name="op" value="delete">Delete</button></form>'
-    return out
+    out+='<div class="management-grid" id="location-management">'
+    for group in (False,True):
+        kind='group' if group else 'location'; records=c.get('location_groups' if group else 'locations',{})
+        out+=f'<section data-location-editor="{kind}"><form class="panel" method="post" action="/locations"><h3>New {kind}</h3><input type="hidden" name="id" value=""><input type="hidden" name="op" value="{kind}"><label class="control">Name <input name="name" required></label>'
+        if group:
+            out+='<fieldset><legend>Members</legend>'+''.join(f'<label class="control"><input type="checkbox" name="members" value="{esc(k)}">{esc(p["name"])}</label>' for k,p in c.get('locations',{}).items())+'</fieldset>'
+        else:
+            out+='<label class="control">Type <select name="kind">'+''.join(f'<option value="{t}">{t.title()}</option>' for t in KINDS)+'</select></label><div data-external><label class="control">Address <input name="address"></label><label>Calendar aliases<textarea name="aliases" rows="3"></textarea></label></div>'+icons.picker(c,'icons',[])
+        out+=f'<button type="submit">Create {kind}</button> <button type="button" data-clear>Clear</button></form><h3>Existing {kind}s</h3><div class="object-list">'
+        for k,p in records.items():
+            data=esc(json.dumps(dict(p,id=k),ensure_ascii=False)); label=esc(p['name'])
+            out+=f'<div class="object-row" data-record="{data}"><strong>{label}</strong>'
+            for action,svg in [('View','<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'),('Edit','<path d="m4 16 12-12 4 4L8 20H4Z"/>'),('Clone','<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>'),('Delete','<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>')]:
+                out+=f'<button type="button" class="object-action" data-action="{action}" title="{action}" aria-label="{action}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">{svg}</svg></button>'
+            out+='</div><div data-detail hidden></div>'
+        out+='</div></section>'
+    return out+'</div><details class="panel"><summary>AI tools</summary><a href="/export">Export context</a> · <a href="/ai-prompt">AI instructions</a> · <a href="/quick">Import JSON</a></details><script src="/locations.js"></script>'
